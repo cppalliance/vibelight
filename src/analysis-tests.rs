@@ -104,9 +104,9 @@ fn item(run: &AnalysisRun<'_>, t: usize, path: &str) -> ItemId {
             (0..module.items.len()).map(|k| ItemRef::Value(ValueRef { module: m, item: k }));
         all.extend(values);
     }
-    for d in 0..krate.decls.len() {
+    for (d, decl) in krate.decls.iter().enumerate() {
         all.extend(run.members(t, d).map(|(member, _)| member));
-        if let Shape::Enum(variants) = &krate.decls[d].shape {
+        if let Shape::Enum(variants) = &decl.shape {
             all.extend((0..variants.len()).map(|k| ItemRef::Variant(d, k)));
         }
     }

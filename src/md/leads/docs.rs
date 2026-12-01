@@ -854,8 +854,8 @@ fn partial_doc_list(
                 }
             }
             Some(enum_name) => {
-                for d in 0..krate.decls.len() {
-                    if strip_raw(&krate.decls[d].name) == enum_name && variants(d).is_some() {
+                for (d, decl) in krate.decls.iter().enumerate() {
+                    if strip_raw(&decl.name) == enum_name && variants(d).is_some() {
                         record(d);
                     }
                 }
