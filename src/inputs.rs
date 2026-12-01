@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use toml::Value;
 
-use crate::exclude::{Exclude, Filter};
+use crate::config::{Exclude, Filter};
 use crate::glob;
 use crate::manifest::{self, Dep, Workspace};
 use crate::manifest_facts::{self, ManifestFacts};
@@ -158,7 +158,27 @@ pub(crate) fn choose(
         }
     }
     if !follow.is_empty() {
-        pull_in(&mut chosen, &base, follow, &mut filter, &mut notes)?;
+        let mut seen: BTreeSet<PathBuf> = chosen.keys().cloned().collect();
+        let mut queue: Vec<PathBuf> = chosen
+            .values()
+            .flat_map(|p| p.deps.iter().map(|d| d.dir.clone()))
+            .collect();
+        while let Some(dir) = queue.pop() {
+            if !seen.insert(dir.clone()) {
+                continue;
+            }
+            let Some(rel) = manifest::relative(&base, &dir) else {
+                continue;
+            };
+            if !follow.iter().any(|g| glob::matches(g, &rel)) || filter.excludes(&dir) {
+                continue;
+            }
+            if let Some(mut package) = optional(&dir, &mut notes)? {
+                package.followed = true;
+                queue.extend(package.deps.iter().map(|d| d.dir.clone()));
+                chosen.insert(package.dir.clone(), package);
+            }
+        }
     }
     if named.is_empty() {
         notes.extend(filter.unmatched());
@@ -173,39 +193,6 @@ pub(crate) fn choose(
         packages: chosen.into_values().collect(),
         notes,
     })
-}
-
-/// Adds the path dependencies of the chosen crates that a follow glob
-/// allows, and then theirs, except those the filter excludes.
-fn pull_in(
-    chosen: &mut BTreeMap<PathBuf, Package>,
-    base: &Path,
-    follow: &[String],
-    filter: &mut Filter<'_>,
-    notes: &mut Vec<String>,
-) -> Result<()> {
-    let mut seen: BTreeSet<PathBuf> = chosen.keys().cloned().collect();
-    let mut queue: Vec<PathBuf> = chosen
-        .values()
-        .flat_map(|p| p.deps.iter().map(|d| d.dir.clone()))
-        .collect();
-    while let Some(dir) = queue.pop() {
-        if !seen.insert(dir.clone()) {
-            continue;
-        }
-        let Some(rel) = manifest::relative(base, &dir) else {
-            continue;
-        };
-        if !follow.iter().any(|g| glob::matches(g, &rel)) || filter.excludes(&dir) {
-            continue;
-        }
-        if let Some(mut package) = optional(&dir, notes)? {
-            package.followed = true;
-            queue.extend(package.deps.iter().map(|d| d.dir.clone()));
-            chosen.insert(package.dir.clone(), package);
-        }
-    }
-    Ok(())
 }
 
 /// Shows a crate folder below `base` with forward slashes, or else in full.

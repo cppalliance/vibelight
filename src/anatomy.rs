@@ -23,7 +23,12 @@ pub(crate) fn of(krate: &Crate, m: ModId) -> Anatomy {
     let mut mix: BTreeMap<String, usize> = BTreeMap::new();
     let mut count = |slot: usize, vis| {
         counts[slot] += 1;
-        *mix.entry(spelled(krate, vis)).or_default() += 1;
+        let key = spelled(krate, vis);
+        if let Some(n) = mix.get_mut(key.as_ref()) {
+            *n += 1;
+        } else {
+            mix.insert(key.into_owned(), 1);
+        }
     };
     for decl in krate.decls.iter().filter(|d| d.module == m) {
         count(0, decl.vis);

@@ -6,8 +6,10 @@
 use std::fs;
 use std::path::Path;
 
-use crate::config::{MEMBERS, garden, lines, vibelight_in};
-use crate::support::{data_block, page, read_pages, search_index};
+use crate::config::{MEMBERS, garden};
+use crate::support::{
+    data_block, lines, page, read_pages, search_index, vibelight, vibelight_in, write_crate,
+};
 
 fn read(dir: &Path, name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap_or_else(|_| panic!("{name} was not written"))
@@ -205,18 +207,15 @@ fn what_a_facade_names_is_listed_under_the_facade_that_re_exports_it() {
         "{MEMBERS}facades = [\"crates/facade\", \"crates/front\"]\n"
     ));
     let front = repo.join("crates").join("front");
-    fs::create_dir_all(front.join("src")).unwrap();
-    fs::write(
-        front.join("Cargo.toml"),
-        "[package]\nname = \"front\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-         [dependencies]\nbeta = { workspace = true }\n",
-    )
-    .unwrap();
-    fs::write(
-        front.join("src").join("lib.rs"),
-        "//! Front: re-exports a part.\n\npub use beta::parts::Valve;\n",
-    )
-    .unwrap();
+    write_crate(
+        &front,
+        "front",
+        "version = \"0.1.0\"\n\n[dependencies]\nbeta = { workspace = true }\n",
+        &[(
+            "src/lib.rs",
+            "//! Front: re-exports a part.\n\npub use beta::parts::Valve;\n",
+        )],
+    );
     let result = vibelight_in(&repo, &[]);
     assert!(result.status.success(), "{:?}", lines(&result.stderr));
     let html = repo.join(".vibelight");
@@ -307,7 +306,7 @@ fn a_changed_stamp_alone_leaves_the_file_alone() {
     assert!(vibelight_in(&repo, &[]).status.success());
     let html = repo.join(".vibelight");
     let before = read(&html, "index.html");
-    let result = crate::support::vibelight()
+    let result = vibelight()
         .env("SOURCE_DATE_EPOCH", "1798761600")
         .current_dir(&repo)
         .output()

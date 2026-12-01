@@ -9,9 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::access::encloses;
-use crate::analysis::AnalysisRun;
-use crate::analysis::items::{ItemId, ItemRef, impl_home};
-use crate::analysis::uses::UseKind;
+use crate::analysis::{AnalysisRun, ItemId, ItemRef, UseKind};
 use crate::census::Context;
 use crate::model::{ItemKind, ModId, Reach};
 
@@ -75,7 +73,7 @@ fn home(run: &AnalysisRun<'_>, item: ItemId) -> ModId {
         ItemRef::Module(m) => m,
         ItemRef::Decl(d) | ItemRef::Own(d, _) | ItemRef::Variant(d, _) => krate.decls[d].module,
         ItemRef::Value(at) => at.module,
-        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => impl_home(run, item.target, i),
+        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => run.impl_home(item.target, i),
     }
 }
 
@@ -139,7 +137,11 @@ pub(crate) fn users(run: &AnalysisRun<'_>) -> Users {
         let reach = match item.item {
             ItemRef::Decl(d) => Reach::Decl(d),
             ItemRef::Value(at) => Reach::Value(at),
-            _ => continue,
+            ItemRef::Module(_)
+            | ItemRef::Own(..)
+            | ItemRef::Variant(..)
+            | ItemRef::Inherent(..)
+            | ItemRef::TraitImpl(..) => continue,
         };
         out.entry((item.target, reach)).or_default().insert(from);
     }

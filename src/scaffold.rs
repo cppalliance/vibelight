@@ -240,18 +240,14 @@ fn aliases(root: &Path, members: &[Member]) -> BTreeMap<PathBuf, String> {
         return found;
     };
     for (alias, value) in aliases {
-        let words: Vec<String> = match value {
-            Value::String(text) => text.split_whitespace().map(str::to_owned).collect(),
-            Value::Array(items) => items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
+        let targets = match value {
+            Value::String(text) => alias_targets(text.split_whitespace()),
+            Value::Array(items) => alias_targets(items.iter().filter_map(Value::as_str)),
             _ => continue,
         };
-        for target in alias_targets(&words) {
-            let member = members.iter().find(|m| match &target {
-                Target::Package(name) => m.name == *name,
+        for target in targets {
+            let member = members.iter().find(|m| match target {
+                Target::Package(name) => m.name == name,
                 Target::Manifest(path) => manifest::join(root, path) == m.dir.join("Cargo.toml"),
             });
             if let Some(member) = member {
@@ -265,25 +261,25 @@ fn aliases(root: &Path, members: &[Member]) -> BTreeMap<PathBuf, String> {
 }
 
 /// What one alias names to run.
-enum Target {
-    Package(String),
-    Manifest(String),
+enum Target<'a> {
+    Package(&'a str),
+    Manifest(&'a str),
 }
 
-fn alias_targets(words: &[String]) -> Vec<Target> {
+fn alias_targets<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<Target<'a>> {
     let mut out = Vec::new();
-    let mut words = words.iter().map(String::as_str);
+    let mut words = words.into_iter();
     while let Some(word) = words.next() {
         if word == "-p" || word == "--package" {
-            out.extend(words.next().map(|name| Target::Package(name.to_owned())));
+            out.extend(words.next().map(Target::Package));
         } else if let Some(name) = word.strip_prefix("--package=") {
-            out.push(Target::Package(name.to_owned()));
+            out.push(Target::Package(name));
         } else if let Some(name) = word.strip_prefix("-p").filter(|n| !n.is_empty()) {
-            out.push(Target::Package(name.to_owned()));
+            out.push(Target::Package(name));
         } else if word == "--manifest-path" {
-            out.extend(words.next().map(|path| Target::Manifest(path.to_owned())));
+            out.extend(words.next().map(Target::Manifest));
         } else if let Some(path) = word.strip_prefix("--manifest-path=") {
-            out.push(Target::Manifest(path.to_owned()));
+            out.push(Target::Manifest(path));
         }
     }
     out
@@ -417,15 +413,13 @@ mod tests {
 
     #[test]
     fn alias_words_name_packages_and_manifests() {
-        let words: Vec<String> =
+        let words =
             "run -pone --package two --package=three -p four --manifest-path tools/x/Cargo.toml"
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect();
-        let names: Vec<String> = alias_targets(&words)
+                .split_whitespace();
+        let names: Vec<String> = alias_targets(words)
             .into_iter()
             .map(|target| match target {
-                Target::Package(name) => name,
+                Target::Package(name) => name.to_owned(),
                 Target::Manifest(path) => format!("manifest {path}"),
             })
             .collect();

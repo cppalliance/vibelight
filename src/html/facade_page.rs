@@ -20,17 +20,18 @@
 //! uses an item that its code names, and each item that the code of an item
 //! it uses names.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::html::document::Document;
-use crate::html::fn_ids;
 use crate::html::layout::decl::public_block;
 use crate::html::layout::items::{docs_block, item_block};
-use crate::html::layout::{Block, Line, Span, key, plain};
+use crate::html::layout::{self, Block, Line, Span, key};
 use crate::html::render_html::{Anchors, ApiIds, Page, attr, escape};
 use crate::model::{Crate, ItemKind, Loc, ModId, Reach, name_order, path_order};
 use crate::module_graph::Users;
+use crate::stamp;
 use crate::surface::{Entry, Kind};
 
 /// One target of the run, as a facade's page reaches into it.
@@ -81,15 +82,82 @@ pub(crate) type Exports = BTreeMap<(usize, Reach), Export>;
 
 /// Returns where a user names each item that the pages of `facades` show.
 pub(crate) fn exports(facades: &[Facade<'_>]) -> Exports {
+    struct Item<'a> {
+        name: &'a str,
+        suffix: &'static str,
+        owner: usize,
+        reach: Reach,
+        anchor: Option<&'a str>,
+    }
+
     let mut out = Exports::new();
     for facade in facades {
-        for named in groups(facade).values().flat_map(|(_, items)| items) {
-            if let Some(reach) = named.item {
-                out.entry((named.owner, reach)).or_insert_with(|| Export {
-                    facade: facade.index,
-                    id: named.id.clone(),
-                    name: format!("{}{}", named.name, named.suffix),
-                });
+        let mut by_module: BTreeMap<&[String], Vec<Item<'_>>> = BTreeMap::new();
+        for entry in facade.surface.iter().filter(|e| !e.test_support) {
+            let Some((name, module)) = entry.path.split_last() else {
+                continue;
+            };
+            let (owner, reach) = match &entry.kind {
+                Kind::Cross(_, to) => (to.krate, to.reach),
+                Kind::Decl(d) => (facade.index, Reach::Decl(*d)),
+                Kind::Function(at) | Kind::Value(at) => (facade.index, Reach::Value(*at)),
+                Kind::Macro(_) | Kind::Unlinked(_) | Kind::Module(_) => continue,
+            };
+            let Some(target) = facade.owners.get(owner) else {
+                continue;
+            };
+            let (suffix, anchor) = match reach {
+                Reach::Decl(d) => {
+                    if target.krate.decls.get(d).is_none() {
+                        continue;
+                    }
+                    let anchor = (owner == facade.index)
+                        .then(|| target.doc.decl_ids.get(d).map(String::as_str))
+                        .flatten();
+                    ("", anchor)
+                }
+                Reach::Value(at) => {
+                    let Some(item) = target
+                        .krate
+                        .modules
+                        .get(at.module)
+                        .and_then(|m| m.items.get(at.item))
+                    else {
+                        continue;
+                    };
+                    let suffix = if matches!(item.kind, ItemKind::Fn(_)) {
+                        "()"
+                    } else {
+                        ""
+                    };
+                    let anchor = (owner == facade.index)
+                        .then(|| target.doc.value_ids.get(&at).map(String::as_str))
+                        .flatten();
+                    (suffix, anchor)
+                }
+            };
+            by_module.entry(module).or_default().push(Item {
+                name: name.as_str(),
+                suffix,
+                owner,
+                reach,
+                anchor,
+            });
+        }
+        let mut used: BTreeSet<&str> = BTreeSet::new();
+        for (module, mut items) in by_module {
+            items.sort_by(|a, b| name_order(a.name, b.name));
+            for item in items {
+                let id = match item.anchor {
+                    Some(anchor) if used.insert(anchor) => anchor.to_owned(),
+                    _ => api_id(module, item.name),
+                };
+                out.entry((item.owner, item.reach))
+                    .or_insert_with(|| Export {
+                        facade: facade.index,
+                        id,
+                        name: format!("{}{}", item.name, item.suffix),
+                    });
             }
         }
     }
@@ -173,7 +241,7 @@ pub(crate) fn keep_public(doc: &mut Document, surface: &[Entry]) {
             Kind::Function(at) | Kind::Value(at) => {
                 values.insert(at);
             }
-            _ => {}
+            Kind::Module(_) | Kind::Macro(_) | Kind::Cross(..) | Kind::Unlinked(_) => {}
         }
     }
     for (d, id) in doc.decl_ids.iter_mut().enumerate() {
@@ -227,7 +295,7 @@ pub(crate) fn fragment(facade: &Facade<'_>, exports: &Exports, stamp: &str) -> R
     module_symbols(&mut out, title, &groups, &names.used);
     symbols(&mut out, &groups, &names.used);
     out.push_str("</nav>\n<main>\n");
-    let _ = writeln!(out, "{}", crate::stamp::html_paragraph(stamp));
+    let _ = writeln!(out, "{}", stamp::html_paragraph(stamp));
     let _ = writeln!(
         out,
         "<h1 id=\"{}\">{} <span class=\"badge facade\">facade</span></h1>",
@@ -349,11 +417,19 @@ fn groups(facade: &Facade<'_>) -> Groups {
             continue;
         };
         if let Kind::Module(m) = entry.kind {
-            groups.entry(entry.path.clone()).or_default().0 = Some(m);
+            if let Some(slot) = groups.get_mut(&entry.path) {
+                slot.0 = Some(m);
+            } else {
+                groups.insert(entry.path.clone(), (Some(m), Vec::new()));
+            }
             continue;
         }
         if let Some(named) = named(facade, name, &entry.kind) {
-            groups.entry(module.to_vec()).or_default().1.push(named);
+            if let Some(slot) = groups.get_mut(module) {
+                slot.1.push(named);
+            } else {
+                groups.insert(module.to_vec(), (None, vec![named]));
+            }
         }
     }
     groups.retain(|_, (_, items)| !items.is_empty());
@@ -363,7 +439,7 @@ fn groups(facade: &Facade<'_>) -> Groups {
         for named in items {
             named.id = match named.anchor.take() {
                 Some(anchor) if used.insert(anchor.clone()) => anchor,
-                _ => format!("api.{}", dotted(module, &named.name)),
+                _ => api_id(module, &named.name),
             };
         }
     }
@@ -403,25 +479,39 @@ fn names(facade: &Facade<'_>, groups: &Groups, api: &ApiIds) -> Names {
     names
 }
 
-/// Returns the type names in a line's code that a user of the page can
+/// Iterates the type names in a line's code that a user of the page can
 /// write: each one outside a dim run, which holds a type's private data.
-fn public_refs(line: &Line) -> Vec<usize> {
+fn public_refs(line: &Line) -> impl Iterator<Item = usize> + '_ {
     let mut dim = false;
-    let mut found = Vec::new();
-    for span in &line.spans {
-        match span {
-            Span::DimOpen => dim = true,
-            Span::DimClose => dim = false,
-            Span::Ref(id) if !dim => found.push(*id),
-            _ => {}
+    line.spans.iter().filter_map(move |span| match span {
+        Span::DimOpen => {
+            dim = true;
+            None
         }
-    }
-    found
+        Span::DimClose => {
+            dim = false;
+            None
+        }
+        Span::Ref(id) if !dim => Some(*id),
+        Span::Key(_)
+        | Span::Code(_)
+        | Span::Ref(_)
+        | Span::Comment(_)
+        | Span::Marker(_)
+        | Span::Dim(_)
+        | Span::DocRef(_)
+        | Span::Label(_)
+        | Span::Name(..)
+        | Span::Value(..)
+        | Span::Fn(..) => None,
+    })
 }
 
-/// Returns a module path and a name joined by dots.
-fn dotted(module: &[String], name: &str) -> String {
-    let mut out = String::new();
+/// Returns `api.<module>.<name>` joined by dots.
+fn api_id(module: &[String], name: &str) -> String {
+    let extra: usize = module.iter().map(|part| part.len() + 1).sum();
+    let mut out = String::with_capacity(4 + extra + name.len());
+    out.push_str("api.");
     for part in module {
         out.push_str(part);
         out.push('.');
@@ -441,7 +531,10 @@ fn named(facade: &Facade<'_>, name: &str, kind: &Kind) -> Option<Named> {
         Kind::Macro(_) => {
             let line = Line {
                 indent: 0,
-                spans: vec![key("macro_rules!"), plain(&format!(" {name} {{ ... }}"))],
+                spans: vec![
+                    key("macro_rules!"),
+                    Span::Code(format!(" {name} {{ ... }}")),
+                ],
                 trailing: None,
             };
             return Some(plain_named(name, "!", own, line));
@@ -449,7 +542,7 @@ fn named(facade: &Facade<'_>, name: &str, kind: &Kind) -> Option<Named> {
         Kind::Unlinked(path) => {
             let line = Line {
                 indent: 0,
-                spans: vec![key("using"), plain(&format!(" {path}"))],
+                spans: vec![key("using"), Span::Code(format!(" {path}"))],
                 trailing: None,
             };
             return Some(plain_named(name, "", own, line));
@@ -550,14 +643,14 @@ impl Named {
     /// Returns what ends the item's `Defined in` line: `unused` when none
     /// of the facade's users uses the item, how many of them use it when
     /// only some do, and nothing when each of them does.
-    fn use_note(&self) -> String {
+    fn use_note(&self) -> Cow<'static, str> {
         match self.using {
-            Some((0, _)) => " &middot; unused".to_owned(),
-            Some((1, users)) if users > 1 => format!(" &middot; 1 of {users} uses it"),
+            Some((0, _)) => Cow::Borrowed(" &middot; unused"),
+            Some((1, users)) if users > 1 => Cow::Owned(format!(" &middot; 1 of {users} uses it")),
             Some((using, users)) if using < users => {
-                format!(" &middot; {using} of {users} use it")
+                Cow::Owned(format!(" &middot; {using} of {users} use it"))
             }
-            _ => String::new(),
+            _ => Cow::Borrowed(""),
         }
     }
 }
@@ -573,7 +666,8 @@ fn api_tree(out: &mut String, title: &str, counts: &[(&[String], usize)]) {
     let modules = match counts {
         [] => return,
         [(path, count), modules @ ..] if path.is_empty() => {
-            let _ = write!(out, "<li>{}", module_entry(title, path, *count));
+            out.push_str("<li>");
+            write_module_entry(out, title, path, *count);
             modules
         }
         modules => {
@@ -586,19 +680,22 @@ fn api_tree(out: &mut String, title: &str, counts: &[(&[String], usize)]) {
     } else {
         out.push_str("\n<ul>\n");
         for (path, count) in modules {
-            let _ = writeln!(out, "<li>{}</li>", module_entry(title, path, *count));
+            out.push_str("<li>");
+            write_module_entry(out, title, path, *count);
+            out.push_str("</li>\n");
         }
         out.push_str("</ul>\n</li>\n");
     }
 }
 
-/// Returns the link to a module's section, with the count of its items.
-fn module_entry(title: &str, path: &[String], count: usize) -> String {
-    format!(
+/// Writes the link to a module's section, with the count of its items.
+fn write_module_entry(out: &mut String, title: &str, path: &[String], count: usize) {
+    let _ = write!(
+        out,
         "<a href=\"#{}\">{}</a> <span class=\"dim\">{count}</span>",
         attr(&module_id(path)),
         escape(&module_label(title, path))
-    )
+    );
 }
 
 /// Writes the sidebar's list of the API's symbols by module, under a rule:
@@ -705,25 +802,39 @@ fn counted(n: usize, noun: &str) -> String {
 
 /// Returns an item's path in the crate that defines it, from its name.
 fn item_path(krate: &Crate, module: ModId, name: &str) -> String {
-    let mut parts = vec![krate.name.clone()];
-    parts.extend(krate.modules[module].path.iter().cloned());
-    parts.push(name.to_owned());
-    parts.join("::")
+    let path = &krate.modules[module].path;
+    let extra: usize = path.iter().map(|part| 2 + part.len()).sum();
+    let mut out = String::with_capacity(krate.name.len() + extra + 2 + name.len());
+    out.push_str(&krate.name);
+    for part in path {
+        out.push_str("::");
+        out.push_str(part);
+    }
+    out.push_str("::");
+    out.push_str(name);
+    out
 }
 
-fn module_id(path: &[String]) -> String {
+fn module_id(path: &[String]) -> Cow<'static, str> {
     if path.is_empty() {
-        "api.mod".to_owned()
+        Cow::Borrowed("api.mod")
     } else {
-        format!("api.mod.{}", path.join("."))
+        let extra: usize = path.iter().map(|part| 1 + part.len()).sum();
+        let mut out = String::with_capacity(7 + extra);
+        out.push_str("api.mod");
+        for part in path {
+            out.push('.');
+            out.push_str(part);
+        }
+        Cow::Owned(out)
     }
 }
 
-fn module_label(title: &str, path: &[String]) -> String {
-    if path.is_empty() {
-        title.to_owned()
-    } else {
-        path.join("::")
+fn module_label<'a>(title: &'a str, path: &'a [String]) -> Cow<'a, str> {
+    match path {
+        [] => Cow::Borrowed(title),
+        [only] => Cow::Borrowed(only.as_str()),
+        _ => Cow::Owned(path.join("::")),
     }
 }
 
@@ -801,7 +912,6 @@ impl View<'_> {
                 ),
                 None => format!("<span class=\"src\">{}</span>", escape(&file)),
             };
-            let written = format!("{crumb}{}", named.name);
             let at = match &defined.id {
                 Some(id) => format!(
                     "Defined in <a class=\"cross\" href=\"{}#{}\">{}</a>, ",
@@ -809,7 +919,7 @@ impl View<'_> {
                     attr(id),
                     escape(&defined.path)
                 ),
-                None if defined.path != written => {
+                None if defined.path.strip_prefix(&crumb) != Some(named.name.as_str()) => {
                     format!("Defined in {}, ", escape(&defined.path))
                 }
                 None => String::new(),
@@ -821,8 +931,8 @@ impl View<'_> {
             );
         }
         let block = Block {
-            lines: fn_ids::anchored(&named.block.lines, &fn_ids::fn_prefix(&named.id)),
-            repeats: named.block.repeats.clone(),
+            lines: layout::anchored(&named.block.lines, &layout::fn_prefix(&named.id)),
+            repeats: Vec::new(),
         };
         self.page(named.owner).pre(out, &block);
     }

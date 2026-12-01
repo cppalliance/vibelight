@@ -1,8 +1,10 @@
 //! Attaches impl blocks to the types they belong to.
 
+use std::mem;
+
 use crate::model::{
     Crate, DeclId, DeclKind, Holder, ImplLoc, ImplNotes, Member, MemberKind, Note, Special,
-    name_order,
+    TypeRef, name_order,
 };
 use crate::route;
 
@@ -48,21 +50,26 @@ pub(crate) fn attach(krate: &mut Crate) -> Vec<usize> {
         };
         let item = &mut krate.impls[id];
         item.attached = Some(decl_id);
-        let members = std::mem::take(&mut item.members);
-        let marks = std::mem::take(&mut item.marks);
-        let dangling = std::mem::take(&mut item.dangling);
+        let members = mem::take(&mut item.members);
+        let marks = mem::take(&mut item.marks);
+        let dangling = mem::take(&mut item.dangling);
         let attributes = item.attributes.clone();
-        let mut impl_notes = std::mem::take(&mut item.notes);
+        let mut impl_notes = mem::take(&mut item.notes);
         let trait_ = item.trait_.clone();
         let loc = item.loc;
         let special = trait_
             .as_ref()
             .and_then(|base| route::special_kind(&krate.refs, base));
-        let first_member = members
-            .iter()
-            .map(|m| m.name.clone())
-            .min_by(|a, b| name_order(a, b))
-            .unwrap_or_default();
+        let first_member = if !impl_notes.is_empty() && trait_.is_none() {
+            members
+                .iter()
+                .map(|m| m.name.as_str())
+                .min_by(|a, b| name_order(a, b))
+                .map(str::to_owned)
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let decl = &mut krate.decls[decl_id];
         let adds = !members.is_empty() || trait_.is_some();
         if adds {
@@ -89,7 +96,7 @@ pub(crate) fn attach(krate: &mut Crate) -> Vec<usize> {
                 kind,
                 arg: base.arg.clone(),
                 derived: false,
-                notes: std::mem::take(&mut impl_notes),
+                notes: mem::take(&mut impl_notes),
                 loc,
             });
         }
@@ -159,7 +166,7 @@ fn member_names(members: &[Member]) -> Vec<String> {
 }
 
 /// Returns the visible text of notes, for ordering them.
-fn notes_text(notes: &[Note], refs: &[crate::model::TypeRef]) -> String {
+fn notes_text(notes: &[Note], refs: &[TypeRef]) -> String {
     let mut out = String::new();
     for note in notes {
         match note {

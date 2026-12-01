@@ -7,8 +7,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::config::{MEMBERS, lines, vibelight_in};
-use crate::support::{self, copy_dir, fixtures, has_ext, markdown, read_outputs, read_plain};
+use crate::config::MEMBERS;
+use crate::support::{
+    self, file_text, fixtures, goldens_of, has_ext, html_pages, lines, markdown, names,
+    read_outputs, read_pages, read_plain, vibelight_in, workspace_copy, write_crate,
+};
 
 fn workspaces() -> PathBuf {
     fixtures().join("workspaces")
@@ -28,22 +31,9 @@ fn vibelight(args: &[&str], out: &Path) -> Output {
         .expect("the vibelight binary runs")
 }
 
-/// A copy of a workspace fixture whose config outlines its members.
-fn copy(name: &str) -> (tempfile::TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().expect("a temporary folder can be made");
-    let repo = tmp.path().join(name);
-    copy_dir(&workspaces().join(name), &repo);
-    fs::write(repo.join("vibelight.toml"), MEMBERS).expect("the config can be written");
-    (tmp, repo)
-}
-
-fn goldens(name: &str) -> Vec<(String, String)> {
-    read_outputs(&workspaces().join(name).join("expected"))
-}
-
 #[test]
 fn a_workspace_run_matches_the_goldens_of_every_crate() {
-    let (_tmp, repo) = copy("garden");
+    let (_tmp, repo) = workspace_copy("garden", MEMBERS);
     let result = vibelight_in(&repo, &["-o", "out"]);
     assert!(result.status.success(), "{:?}", lines(&result.stderr));
     assert_eq!(
@@ -51,10 +41,7 @@ fn a_workspace_run_matches_the_goldens_of_every_crate() {
         ["note: skipped testonly: it has only tests, examples, or benches"]
     );
     let written = read_plain(&repo.join("out"));
-    let expected = goldens("garden");
-    let names = |files: &[(String, String)]| -> Vec<String> {
-        files.iter().map(|(name, _)| name.clone()).collect()
-    };
+    let expected = goldens_of("garden");
     assert_eq!(names(&written), names(&expected));
     for ((file, got), (_, want)) in written.iter().zip(&expected) {
         assert!(
@@ -64,48 +51,54 @@ fn a_workspace_run_matches_the_goldens_of_every_crate() {
     }
 }
 
+const REVERSE_ORDER_CASES: [(&str, &[&str]); 2] = [
+    ("garden", &["alpha", "beta", "facade"]),
+    ("values", &["origin", "relay", "front"]),
+];
+
 #[test]
 fn naming_the_crates_in_reverse_gives_the_same_files() {
-    let crates = workspaces().join("garden").join("crates");
-    let dirs: Vec<PathBuf> = ["alpha", "beta", "facade"]
-        .iter()
-        .map(|name| crates.join(name))
-        .collect();
-    let forward: Vec<&str> = dirs.iter().map(|dir| text(dir)).collect();
-    let reversed: Vec<&str> = forward.iter().rev().copied().collect();
-    let tmp = tempfile::tempdir().expect("a temporary folder can be made");
-    let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
-    assert!(vibelight(&forward, &first).status.success());
-    assert!(vibelight(&reversed, &second).status.success());
-    let files = read_plain(&first);
-    assert!(files == read_plain(&second), "the order changed a file");
-    assert!(
-        files == goldens("garden"),
-        "named crates differ from the workspace run"
-    );
+    for (workspace, members) in REVERSE_ORDER_CASES {
+        let crates = workspaces().join(workspace).join("crates");
+        let dirs: Vec<PathBuf> = members.iter().map(|name| crates.join(name)).collect();
+        let forward: Vec<&str> = dirs.iter().map(|dir| text(dir)).collect();
+        let reversed: Vec<&str> = forward.iter().rev().copied().collect();
+        let tmp = tempfile::tempdir().expect("a temporary folder can be made");
+        let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
+        assert!(vibelight(&forward, &first).status.success(), "{workspace}");
+        assert!(
+            vibelight(&reversed, &second).status.success(),
+            "{workspace}"
+        );
+        let files = read_plain(&first);
+        assert!(
+            files == read_plain(&second),
+            "{workspace}: the order changed a file"
+        );
+        assert!(
+            files == goldens_of(workspace),
+            "{workspace}: named crates differ from the workspace run"
+        );
+    }
 }
 
 #[test]
 fn follow_globs_pull_in_only_the_matching_path_dependencies() {
-    let (_tmp, repo) = copy("garden");
-    fs::write(repo.join("vibelight.toml"), "follow = [\"crates/b*\"]\n").unwrap();
+    let (_tmp, repo) = workspace_copy("garden", "follow = [\"crates/b*\"]\n");
     let result = vibelight_in(&repo, &["crates/alpha", "-o", "out"]);
     assert!(result.status.success(), "{:?}", lines(&result.stderr));
-    let pages = |files: Vec<(String, String)>| -> Vec<(String, String)> {
-        files
-            .into_iter()
-            .filter(|(name, _)| has_ext(name, "html"))
-            .collect()
-    };
     let written = read_plain(&repo.join("out"));
-    let names: Vec<&str> = written.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["alpha.html", "alpha.md", "beta.html", "beta.md"]);
-    let expected: Vec<(String, String)> = pages(goldens("garden"))
+    assert_eq!(
+        names(&written),
+        ["alpha.html", "alpha.md", "beta.html", "beta.md"]
+    );
+    let goldens = goldens_of("garden");
+    let expected: Vec<(&str, &str)> = html_pages(&goldens)
         .into_iter()
         .filter(|(name, _)| name.starts_with("alpha.") || name.starts_with("beta."))
         .collect();
     assert!(
-        pages(written) == expected,
+        html_pages(&written) == expected,
         "alpha and beta only, and the same pages as in the larger run; the markdown is \
          contextual to the run"
     );
@@ -174,7 +167,7 @@ struct Links {
 /// outline reaches a file and an id that exist, from the folder the outline
 /// sits in.
 fn every_link_lands(name: &str) -> Links {
-    let (_tmp, repo) = copy(name);
+    let (_tmp, repo) = workspace_copy(name, MEMBERS);
     let out = repo.join("out");
     assert!(vibelight_in(&repo, &["-o", "out"]).status.success());
     let mut pages: Vec<(String, PathBuf, String)> = Vec::new();
@@ -184,7 +177,7 @@ fn every_link_lands(name: &str) -> Links {
             pages.push((file, md.clone(), page));
         }
     }
-    for (file, page) in crate::support::read_pages(&out) {
+    for (file, page) in read_pages(&out) {
         pages.push((file, out.clone(), page));
     }
     let mut counts = Links {
@@ -262,7 +255,7 @@ fn every_link_of_a_multi_crate_run_reaches_a_file_and_id_that_exist() {
 
 #[test]
 fn a_function_re_exported_twice_links_to_the_crate_that_defines_it() {
-    let (_tmp, repo) = copy("values");
+    let (_tmp, repo) = workspace_copy("values", MEMBERS);
     let result = vibelight_in(&repo, &["-o", "out"]);
     assert!(result.status.success(), "{:?}", lines(&result.stderr));
     assert!(
@@ -270,7 +263,7 @@ fn a_function_re_exported_twice_links_to_the_crate_that_defines_it() {
         "no name is unresolved or ambiguous"
     );
     let written = read_plain(&repo.join("out"));
-    let expected = goldens("values");
+    let expected = goldens_of("values");
     assert_eq!(written.len(), 6);
     for ((file, got), (_, want)) in written.iter().zip(&expected) {
         assert!(
@@ -278,11 +271,7 @@ fn a_function_re_exported_twice_links_to_the_crate_that_defines_it() {
             "{file} differs from its golden\n--- expected\n{want}\n--- actual\n{got}"
         );
     }
-    let front = &written
-        .iter()
-        .find(|(name, _)| name == "front.html")
-        .expect("front.html is written")
-        .1;
+    let front = file_text(&written, "front.html");
     let link = "<a class=\"cross\" href=\"origin.html#fn.origin.gauge.measure\">";
     assert!(
         front.contains(&format!("Defined in {link}origin::gauge::measure</a>")),
@@ -330,14 +319,10 @@ fn every_value_link_of_the_values_run_lands_on_an_id_of_the_defining_page() {
 
 #[test]
 fn a_facade_prints_an_unused_item_dim_in_its_list_by_module_and_in_no_other() {
-    let (_tmp, repo) = copy("values");
+    let (_tmp, repo) = workspace_copy("values", MEMBERS);
     assert!(vibelight_in(&repo, &["-o", "out"]).status.success());
     let written = read_plain(&repo.join("out"));
-    let relay = &written
-        .iter()
-        .find(|(name, _)| name == "relay.html")
-        .expect("relay.html is written")
-        .1;
+    let relay = file_text(&written, "relay.html");
     // Returns the dim links of one list of the sidebar, which ends at the
     // next rule or at the end of the sidebar.
     let dim = |class: &str| -> Vec<&str> {
@@ -376,29 +361,8 @@ fn a_facade_prints_an_unused_item_dim_in_its_list_by_module_and_in_no_other() {
 }
 
 #[test]
-fn naming_the_value_crates_in_reverse_gives_the_same_files() {
-    let crates = workspaces().join("values").join("crates");
-    let forward: Vec<String> = ["origin", "relay", "front"]
-        .iter()
-        .map(|name| text(&crates.join(name)).to_owned())
-        .collect();
-    let reversed: Vec<&str> = forward.iter().rev().map(String::as_str).collect();
-    let forward: Vec<&str> = forward.iter().map(String::as_str).collect();
-    let tmp = tempfile::tempdir().expect("a temporary folder can be made");
-    let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
-    assert!(vibelight(&forward, &first).status.success());
-    assert!(vibelight(&reversed, &second).status.success());
-    let files = read_plain(&first);
-    assert!(files == read_plain(&second), "the order changed a file");
-    assert!(
-        files == goldens("values"),
-        "named crates differ from the workspace run"
-    );
-}
-
-#[test]
 fn two_crates_that_would_write_one_file_name_are_an_error() {
-    let (_tmp, repo) = copy("clash");
+    let (_tmp, repo) = workspace_copy("clash", MEMBERS);
     let result = vibelight_in(&repo, &["-o", "out"]);
     assert_eq!(result.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -410,7 +374,7 @@ fn two_crates_that_would_write_one_file_name_are_an_error() {
 
 #[test]
 fn external_records_show_the_doc_summary_of_an_item_from_another_crate_of_the_run() {
-    let (_tmp, repo) = copy("garden");
+    let (_tmp, repo) = workspace_copy("garden", MEMBERS);
     assert!(vibelight_in(&repo, &["-o", "out"]).status.success());
     let md = markdown(&repo.join("out"));
     let facade = fs::read_to_string(md.join("facade.md")).unwrap();
@@ -456,21 +420,15 @@ const ROOTED: &str = r#"*Updated 2026-01-01T00:00:00Z*
 fn a_root_manifest_that_is_also_a_package_is_outlined_with_its_members() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let root = tmp.path().join("rooted");
-    let package = |dir: &Path, name: &str, lib: &str, extra: &str| {
-        fs::create_dir_all(dir.join("src")).expect("a crate folder can be made");
-        let manifest = format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n{extra}");
-        fs::write(dir.join("Cargo.toml"), manifest).expect("a manifest can be written");
-        fs::write(dir.join("src").join("lib.rs"), lib).expect("a source can be written");
-    };
     let root_lib = "//! The root package.\n\n/// A root type.\npub struct Root;\n";
     let member_lib = "//! A member.\n\n/// A member type.\npub struct Leaf;\n";
-    package(
+    write_crate(
         &root,
         "rooted",
-        root_lib,
         "\n[workspace]\nmembers = [\"sub\"]\n",
+        &[("src/lib.rs", root_lib)],
     );
-    package(&root.join("sub"), "sub", member_lib, "");
+    write_crate(&root.join("sub"), "sub", "", &[("src/lib.rs", member_lib)]);
     let result = vibelight_in(&root.join("sub"), &[]);
     assert!(result.status.success(), "{:?}", lines(&result.stderr));
     assert!(
@@ -478,8 +436,10 @@ fn a_root_manifest_that_is_also_a_package_is_outlined_with_its_members() {
         "the root got the config"
     );
     let files = read_plain(&root.join(".vibelight"));
-    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["rooted.html", "rooted.md", "sub.html", "sub.md"]);
+    assert_eq!(
+        names(&files),
+        ["rooted.html", "rooted.md", "sub.html", "sub.md"]
+    );
     assert!(files[1].1 == ROOTED, "rooted.md differs:\n{}", files[1].1);
 }
 
@@ -487,33 +447,29 @@ fn a_root_manifest_that_is_also_a_package_is_outlined_with_its_members() {
 fn a_function_named_like_its_module_links_through_a_re_export() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let repo = tmp.path().join("namesake");
-    let package = |name: &str, extra: &str, files: &[(&str, &str)]| {
-        let dir = repo.join(name);
-        fs::create_dir_all(dir.join("src")).expect("a crate folder can be made");
-        let manifest = format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n{extra}");
-        fs::write(dir.join("Cargo.toml"), manifest).expect("a manifest can be written");
-        for (file, text) in files {
-            fs::write(dir.join("src").join(file), text).expect("a source can be written");
-        }
-    };
-    package(
+    write_crate(
+        &repo.join("inner"),
         "inner",
         "",
         &[
             (
-                "lib.rs",
+                "src/lib.rs",
                 "//! Inner.\nmod display_chain;\n\npub use display_chain::display_chain;\n",
             ),
             (
-                "display_chain.rs",
+                "src/display_chain.rs",
                 "/// Shows a chain.\npub fn display_chain() -> String {\n    String::new()\n}\n",
             ),
         ],
     );
-    package(
+    write_crate(
+        &repo.join("outer"),
         "outer",
         "\n[dependencies]\ninner = { path = \"../inner\" }\n",
-        &[("lib.rs", "//! Outer.\n\npub use inner::display_chain;\n")],
+        &[(
+            "src/lib.rs",
+            "//! Outer.\n\npub use inner::display_chain;\n",
+        )],
     );
     fs::write(
         repo.join("vibelight.toml"),
@@ -527,20 +483,15 @@ fn a_function_named_like_its_module_links_through_a_re_export() {
         "no name is unresolved or ambiguous"
     );
     let written = read_plain(&repo.join("out"));
-    let page = |name: &str| {
-        &(written.iter().find(|(file, _)| file == name))
-            .expect("the page is written")
-            .1
-    };
     let link = "<a class=\"cross\" href=\"inner.html#fn.inner.display_chain.display_chain\">";
-    let outer = page("outer.html");
+    let outer = file_text(&written, "outer.html");
     assert!(
         outer.contains(&format!(
             "Defined in {link}inner::display_chain::display_chain</a>"
         )),
         "the facade's page names the function where its crate defines it:\n{outer}"
     );
-    let inner = page("inner.html");
+    let inner = file_text(&written, "inner.html");
     assert!(
         inner.contains(
             "<span class=\"k\">using</span> \

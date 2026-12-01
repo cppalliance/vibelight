@@ -1,7 +1,6 @@
 //! Command-line entry point: writes a markdown and an HTML outline per target.
 
 mod access;
-mod access_stamp;
 #[cfg(test)]
 mod access_tests;
 mod analysis;
@@ -12,7 +11,6 @@ mod census;
 mod collect;
 mod comments;
 mod config;
-mod exclude;
 mod flatten;
 mod folders;
 mod glob;
@@ -23,7 +21,6 @@ mod macro_rules;
 mod macros;
 mod manifest;
 mod manifest_facts;
-mod manifest_roots;
 mod md;
 mod model;
 mod model_body;
@@ -35,22 +32,17 @@ mod order_graph;
 mod pipeline;
 mod prelude;
 mod resolve;
-mod resolve_run;
-mod resolve_values;
 mod roles;
 mod root;
 mod route;
 mod scaffold;
-mod settings;
 mod source;
 mod source_links;
 mod spellings;
 mod stamp;
 mod surface;
 mod test_support;
-mod text;
 mod typerefs;
-mod typerefs_edits;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -115,7 +107,7 @@ fn run(args: &Args) -> Result<ExitCode> {
         });
         config = Some(config::read(&written.path)?);
     }
-    let plan = settings::plan(&args.crate_paths, args.out.as_deref(), config.as_ref());
+    let plan = config::plan(&args.crate_paths, args.out.as_deref(), config);
     let Some(selection) = &plan.selection else {
         usage("name a crate, or set `workspace` or `crates` in vibelight.toml");
     };
@@ -134,7 +126,7 @@ fn run(args: &Args) -> Result<ExitCode> {
     for path in &paths {
         println!("{path}");
     }
-    notes.extend(chosen.notes.iter().cloned());
+    notes.extend(chosen.notes);
     notes.extend(quiet_notes);
     if let Some(path) = &written.gitignore {
         notes.push(format!("created {}", shown(path, &cwd)));
@@ -187,12 +179,12 @@ fn run(args: &Args) -> Result<ExitCode> {
 /// Returns the one note for the `count` files that a run removed from
 /// where an earlier release wrote them: how many, and where the HTML and
 /// the markdown are now.
-fn moved_note(count: usize, plan: &settings::Plan, cwd: &Path) -> String {
+fn moved_note(count: usize, plan: &config::Plan, cwd: &Path) -> String {
     format!(
         "removed {count} file{} that an earlier release wrote: the HTML is now {} and the \
          markdown is in {}",
         plural(count),
-        shown(&plan.html().dir.join(html::browse::FILE), cwd),
+        shown(&plan.base().join(html::browse::FILE), cwd),
         shown(&plan.markdown_dir(), cwd)
     )
 }

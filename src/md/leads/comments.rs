@@ -3,22 +3,19 @@
 //! not write, a comment that ties code to code elsewhere, a comment that
 //! claims an invariant or a cost, a comment that calls an error path
 //! impossible, and a papercut in a comment or a doc. The two that compare
-//! a comment with its code compare words, never meaning. This file holds
-//! the group's registry and the body comment detectors; its siblings hold
-//! the words they compare and the papercuts of docs, which the doc group
-//! finds.
+//! a comment with its code compare words, never meaning.
 
-pub(super) mod docs;
-pub(super) mod words;
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use proc_macro2::LineColumn;
 
-use crate::analysis::AnalysisRun;
-use crate::analysis::items::{ItemId, ItemRef};
-use crate::md::leads::comments::words::{
-    Written, content, holds, looks_like_code, named, prose_line, prose_words, without_code,
-};
-use crate::md::leads::items::handles_err;
+use crate::analysis::{AnalysisRun, ItemId, ItemRef};
+use crate::census::is_keyword;
+use crate::md::leads::docs::Docs;
+use crate::md::leads::items::{Catalog, handles_err};
+use crate::md::leads::types::{backticked, join_fmt};
+use crate::md::leads::words::words;
 use crate::md::leads::{Lead, Mode};
 use crate::model::Loc;
 use crate::model_body::{BodyCommentFact, Owner, Placement};
@@ -77,7 +74,7 @@ const INFALLIBLE_PHRASES: [&str; 7] = [
 ];
 
 /// The words and phrases of a papercut.
-pub(crate) const PAPERCUT_PHRASES: [&str; 8] = [
+const PAPERCUT_PHRASES: [&str; 8] = [
     "fixme",
     "for now",
     "hack",
@@ -87,6 +84,62 @@ pub(crate) const PAPERCUT_PHRASES: [&str; 8] = [
     "workaround",
     "workarounds",
 ];
+
+/// The stopwords of version 1, sorted: English words that name nothing a
+/// statement writes.
+const STOPWORDS_V1: [&str; 106] = [
+    "a", "about", "above", "after", "again", "all", "also", "am", "an", "and", "any", "are", "as",
+    "at", "be", "been", "before", "being", "below", "between", "both", "but", "by", "can", "did",
+    "do", "does", "doing", "done", "down", "during", "each", "either", "etc", "every", "few",
+    "for", "from", "had", "has", "have", "having", "he", "her", "here", "his", "how", "i", "if",
+    "in", "into", "is", "it", "its", "just", "me", "more", "most", "my", "now", "of", "off", "on",
+    "once", "one", "only", "onto", "or", "our", "out", "over", "own", "per", "she", "some", "such",
+    "than", "that", "the", "their", "them", "then", "there", "these", "they", "this", "those",
+    "through", "to", "too", "under", "up", "us", "very", "via", "was", "we", "were", "what",
+    "when", "where", "which", "will", "with", "you", "your",
+];
+
+/// The reason words of version 1, sorted: prose that holds one gives a
+/// reason, a condition, a contrast, or a negation, which no statement
+/// narrates. A word that ends in `n't` is one too.
+const REASONS_V1: [&str; 33] = [
+    "already",
+    "although",
+    "assume",
+    "assumes",
+    "avoid",
+    "avoids",
+    "because",
+    "cannot",
+    "could",
+    "ensure",
+    "ensures",
+    "however",
+    "instead",
+    "invariant",
+    "may",
+    "might",
+    "must",
+    "never",
+    "no",
+    "not",
+    "otherwise",
+    "rather",
+    "safety",
+    "should",
+    "since",
+    "so",
+    "though",
+    "unless",
+    "until",
+    "why",
+    "without",
+    "would",
+    "yet",
+];
+
+/// The fewest letters a stem keeps; a plain plural keeps one fewer.
+const STEM_MIN: usize = 4;
 
 /// The most characters of a comment or doc line that evidence shows.
 const SHOWN_CHARS: usize = 72;
@@ -115,10 +168,14 @@ impl Remark<'_> {
     /// Returns its prose: its lines without their markers, joined by
     /// spaces.
     fn prose(&self) -> String {
-        let lines: Vec<&str> = (self.lines.iter().map(|line| prose_line(line)))
-            .filter(|line| !line.is_empty())
-            .collect();
-        lines.join(" ")
+        join_fmt(
+            self.lines
+                .iter()
+                .map(|line| prose_line(line))
+                .filter(|line| !line.is_empty()),
+            " ",
+            String::push_str,
+        )
     }
 
     /// Starts a lead on the comment: its item, located where the item and
@@ -129,7 +186,7 @@ impl Remark<'_> {
 
     /// Returns as evidence shows it the first of its lines whose prose
     /// passes `test`, or its first line when none does.
-    fn shown_where(&self, test: impl Fn(&str) -> bool) -> String {
+    fn shown_where(&self, test: impl Fn(&str) -> bool) -> Cow<'_, str> {
         let first = self.lines.first().copied().unwrap_or_default();
         let line = (self.lines.iter().copied()).find(|line| test(prose_line(line)));
         shown(line.unwrap_or(first))
@@ -137,26 +194,28 @@ impl Remark<'_> {
 
     /// Returns as evidence shows it the first of its lines that holds one
     /// of `phrases` outside its code spans.
-    fn shown_with(&self, phrases: &[&str]) -> String {
+    fn shown_with(&self, phrases: &[&str]) -> Cow<'_, str> {
         self.shown_where(|prose| !hits(&prose_words(&without_code(prose)), phrases).is_empty())
     }
 }
 
 /// Returns a line as evidence shows it: trimmed, and cut after
 /// [`SHOWN_CHARS`] characters with `...`.
-pub(crate) fn shown(line: &str) -> String {
+fn shown(line: &str) -> Cow<'_, str> {
     let line = line.trim();
-    if line.chars().count() <= SHOWN_CHARS {
-        return line.to_owned();
-    }
-    let cut: String = line.chars().take(SHOWN_CHARS).collect();
-    format!("{}...", cut.trim_end())
+    let Some((cut, _)) = line.char_indices().nth(SHOWN_CHARS) else {
+        return Cow::Borrowed(line);
+    };
+    Cow::Owned(format!("{}...", line[..cut].trim_end()))
 }
 
-/// Returns phrases in quotes, joined by `, `.
-pub(crate) fn quoted(phrases: &[&str]) -> String {
-    let quoted: Vec<String> = phrases.iter().map(|p| format!("\"{p}\"")).collect();
-    quoted.join(", ")
+/// Formats matched phrases wrapped in double quotes, separated by `, `.
+fn quoted(phrases: &[&str]) -> String {
+    join_fmt(phrases, ", ", |out, p| {
+        out.push('"');
+        out.push_str(p);
+        out.push('"');
+    })
 }
 
 /// Returns every body comment of the run, in target, body, and source
@@ -216,7 +275,7 @@ fn continues(file: &SourceFile, before: &BodyCommentFact, fact: &BodyCommentFact
 }
 
 /// Finds the group's leads.
-pub(crate) fn find(run: &AnalysisRun<'_>, out: &mut Vec<Lead>) {
+pub(crate) fn find(run: &AnalysisRun<'_>, _catalog: &Catalog<'_>, out: &mut Vec<Lead>) {
     for remark in remarks(run) {
         let prose = remark.prose();
         let words = prose_words(&without_code(&prose));
@@ -239,8 +298,34 @@ pub(crate) fn find(run: &AnalysisRun<'_>, out: &mut Vec<Lead>) {
     }
 }
 
+/// `papercut` in docs: a node's doc that holds a papercut word or phrase
+/// outside its code spans, shown by the first line that holds one.
+pub(crate) fn find_docs(run: &AnalysisRun<'_>, docs: &Docs<'_, '_>, out: &mut Vec<Lead>) {
+    for (prose, item, part, loc) in docs.doc_entries() {
+        let text = prose.kept();
+        let mut found: Vec<&str> = Vec::new();
+        let mut first = None;
+        for line in text.lines() {
+            for phrase in hits(&prose_words(&without_code(line)), &PAPERCUT_PHRASES) {
+                if !found.contains(&phrase) {
+                    found.push(phrase);
+                    first.get_or_insert(line);
+                }
+            }
+        }
+        let Some(line) = first else {
+            continue;
+        };
+        let evidence = format!("{} in the doc line \"{}\"", quoted(&found), shown(line));
+        let lead = Lead::new("papercut", Mode::DirectSyntax, evidence)
+            .part(run, item, part)
+            .at(item.target, loc);
+        out.push(lead);
+    }
+}
+
 /// Returns the phrases that words hold, in list order.
-pub(crate) fn hits<'p>(words: &[String], phrases: &[&'p str]) -> Vec<&'p str> {
+fn hits<'p>(words: &[String], phrases: &[&'p str]) -> Vec<&'p str> {
     (phrases.iter().copied())
         .filter(|phrase| holds(words, phrase))
         .collect()
@@ -302,10 +387,9 @@ fn absent_names(run: &AnalysisRun<'_>, remark: &Remark<'_>, prose: &str, out: &m
         return;
     }
     let line = remark.shown_where(|prose| !named(prose).is_empty());
-    let names: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
     let evidence = format!(
         "\"{line}\" names {}, which its next statements do not write",
-        names.join(", ")
+        backticked(&names)
     );
     out.push(remark.lead(
         run,
@@ -412,6 +496,223 @@ fn cost(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Returns the prose of one comment line: without its `//`, `/*`, `*/`,
+/// or leading `*` markers, trimmed.
+pub(crate) fn prose_line(line: &str) -> &str {
+    let text = line.trim();
+    let text = text.strip_suffix("*/").unwrap_or(text);
+    let text = match text.strip_prefix("//") {
+        Some(rest) => rest.trim_start_matches(['/', '!']),
+        None => match text.strip_prefix("/*") {
+            Some(rest) => rest.trim_start_matches(['*', '!']),
+            None => text.trim_start_matches('*'),
+        },
+    };
+    text.trim()
+}
+
+/// Splits text at its backticks into code spans and the prose around
+/// them, each with whether it is code; an unclosed backtick opens no span.
+fn spans(text: &str) -> impl Iterator<Item = (bool, &str)> {
+    let count = text.split('`').count();
+    (text.split('`').enumerate()).map(move |(i, part)| (i % 2 == 1 && i + 1 < count, part))
+}
+
+/// Returns text with each code span in backticks removed.
+fn without_code(text: &str) -> String {
+    join_fmt(
+        spans(text).filter(|(code, _)| !code).map(|(_, part)| part),
+        " ",
+        String::push_str,
+    )
+}
+
+/// Tells whether a comment's prose reads as code that is commented out:
+/// outside its code spans it starts like an item or a binding, ends with
+/// `;`, `{`, or `}`, or holds `=>`.
+fn looks_like_code(text: &str) -> bool {
+    let prose = without_code(text);
+    let prose = prose.trim();
+    let starts =
+        (["let ", "fn ", "use ", "pub ", "#["].iter()).any(|start| prose.starts_with(start));
+    starts || prose.ends_with([';', '{', '}']) || prose.contains("=>")
+}
+
+/// Returns the lowercase words of prose, in order: each run of letters,
+/// digits, underscores, and apostrophes, without quotes around it or a
+/// possessive `'s`.
+fn prose_words(text: &str) -> Vec<String> {
+    let text = text.replace('\u{2019}', "'");
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\''))
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let word = word.to_lowercase();
+            match word.strip_suffix("'s") {
+                Some(base) => base.to_owned(),
+                None => word,
+            }
+        })
+        .collect()
+}
+
+/// Tells whether words hold a phrase: its words, one after another.
+fn holds(words: &[String], phrase: &str) -> bool {
+    let len = phrase.split(' ').count();
+    words
+        .windows(len)
+        .any(|run| run.iter().map(String::as_str).eq(phrase.split(' ')))
+}
+
+/// Tells whether a lowercase word gives a reason, a condition, a
+/// contrast, or a negation.
+fn is_reason(word: &str) -> bool {
+    REASONS_V1.binary_search(&word).is_ok() || word.ends_with("n't")
+}
+
+/// Returns the content words of a comment's prose, each once, in order:
+/// its words that are no stopword, no number, and longer than one letter.
+/// `None` when a word of the prose gives a reason, a condition, a
+/// contrast, or a negation, which no statement narrates.
+fn content(prose: &str) -> Option<Vec<String>> {
+    let all = prose_words(prose);
+    if all.iter().any(|word| is_reason(word)) {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for word in all {
+        let number = word.chars().all(|c| c.is_ascii_digit());
+        let short = word.chars().count() < 2;
+        let stop = STOPWORDS_V1.binary_search(&word.as_str()).is_ok();
+        if !number && !short && !stop && !out.contains(&word) {
+            out.push(word);
+        }
+    }
+    Some(out)
+}
+
+/// Returns the stem a lowercase word compares by: an `ing`, `ed`, or `es`
+/// ending removed, `ies` turned into `y`, a plain plural `s` removed, then a
+/// final `e` removed. Each removal needs [`STEM_MIN`] letters to stay, except
+/// the plural `s`, which needs one fewer and is left on a word that ends in
+/// `ss`, so `parse`, `parses`, `parsed`, and `parsing` share one stem.
+fn stem(word: &str) -> Cow<'_, str> {
+    let long = |base: &&str| base.chars().count() >= STEM_MIN;
+    if let Some(base) = word.strip_suffix("ies").filter(long) {
+        return Cow::Owned(format!("{base}y"));
+    }
+    let plural = |base: &&str| base.chars().count() + 1 >= STEM_MIN && !base.ends_with('s');
+    let base = (word.strip_suffix("ing").filter(long))
+        .or_else(|| word.strip_suffix("ed").filter(long))
+        .or_else(|| word.strip_suffix("es").filter(long))
+        .or_else(|| word.strip_suffix('s').filter(plural))
+        .unwrap_or(word);
+    Cow::Borrowed(base.strip_suffix('e').filter(long).unwrap_or(base))
+}
+
+/// Tells whether a code span reads as Rust that names items: a path, a
+/// type, a call, or a field chain, such as `self.items.len()` or
+/// `Option<&str>`, with no space, quote, slash, or single colon, and no
+/// leading bracket, which a protocol token such as `[DONE]` has.
+fn rusty(span: &str) -> bool {
+    let shaped = (span.chars()).all(|c| c.is_alphanumeric() || "_:.()<>&*!?,".contains(c));
+    let starts = span.starts_with(|c: char| c.is_alphabetic() || "_&*".contains(c));
+    shaped && starts && !span.split("::").any(|part| part.contains(':'))
+}
+
+/// Returns the identifiers a comment's prose names explicitly, each once
+/// ignoring case, in order: every name inside a code span that reads as
+/// Rust, and outside code spans every word with an underscore inside it,
+/// every path, and every word with a capital right after a lowercase
+/// letter, such as `HashMap`. A path counts by its last segment; a keyword,
+/// a number, and a name of one letter are no names.
+fn named(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (code, part) in spans(text) {
+        if code && !rusty(part) {
+            continue;
+        }
+        let paths = part.replace("::", "\u{0}");
+        let runs = paths.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\u{0}'));
+        for run in runs.map(|run| run.trim_matches('\u{0}')) {
+            let path = run.contains('\u{0}');
+            let name = run.rsplit('\u{0}').next().unwrap_or(run);
+            let bare = name.trim_matches('_');
+            let explicit = code || path || bare.contains('_') || has_hump(bare);
+            let word = name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                && name.chars().count() > 1
+                && name.chars().any(char::is_alphabetic);
+            let lower = name.to_lowercase();
+            let seen = out.iter().any(|known| known.to_lowercase() == lower);
+            if explicit && word && !seen && !is_keyword(name) {
+                out.push(name.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Tells whether a word has a capital right after a lowercase letter.
+fn has_hump(word: &str) -> bool {
+    word.chars()
+        .zip(word.chars().skip(1))
+        .any(|(a, b)| a.is_lowercase() && b.is_uppercase())
+}
+
+/// The words of a statement fingerprint, as the comment detectors compare
+/// them.
+struct Written<'a> {
+    /// The fingerprint: lowercase identifiers and operators, sorted, each
+    /// once.
+    idents: &'a [String],
+    /// The words of its identifiers, split at underscores.
+    words: BTreeSet<&'a str>,
+    /// The stems of those words.
+    stems: BTreeSet<String>,
+}
+
+impl<'a> Written<'a> {
+    fn new(fingerprint: &'a [String]) -> Written<'a> {
+        let identifiers = (fingerprint.iter())
+            .filter(|entry| entry.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+        let words: BTreeSet<&'a str> = identifiers
+            .flat_map(|ident| ident.split('_').filter(|w| !w.is_empty()))
+            .collect();
+        let stems = words.iter().map(|word| stem(word).into_owned()).collect();
+        Written {
+            idents: fingerprint,
+            words,
+            stems,
+        }
+    }
+
+    /// Tells whether the fingerprint holds a lowercase identifier.
+    fn holds(&self, lower: &str) -> bool {
+        (self.idents)
+            .binary_search_by(|entry| entry.as_str().cmp(lower))
+            .is_ok()
+    }
+
+    /// Tells whether the statements write an identifier a comment names:
+    /// as one identifier, or as identifiers that hold each of its words, so
+    /// that `items_len` matches `items.len()`.
+    fn names(&self, name: &str) -> bool {
+        let parts = words(name);
+        self.holds(&name.to_lowercase())
+            || (!parts.is_empty() && parts.iter().all(|part| self.words.contains(part.as_str())))
+    }
+
+    /// Tells whether the statements write a content word of a comment: as
+    /// an identifier, or as a word of one with the same stem, each word of
+    /// a snake case word alike.
+    fn says(&self, word: &str) -> bool {
+        let mut parts = word.split('_').filter(|w| !w.is_empty()).peekable();
+        self.holds(word)
+            || (parts.peek().is_some()
+                && parts.all(|part| self.stems.contains(stem(part).as_ref())))
+    }
 }
 
 #[cfg(test)]

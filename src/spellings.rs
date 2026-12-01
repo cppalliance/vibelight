@@ -1,9 +1,10 @@
 //! Finds the items outside the crate that the declarations write in more
 //! than one way, such as `fmt::Debug` beside `std::fmt::Debug`.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Crate, Loc, RefId, Seg, TypeRef, name_order, path_order};
+use crate::model::{Crate, Loc, RefId, Seg, TypeRef, name_order};
 use crate::prelude::item_path;
 use crate::typerefs::strip_raw;
 
@@ -78,7 +79,7 @@ pub(crate) fn find_hiding(krate: &Crate, attached: impl Fn(usize) -> bool) -> Ve
         slot.0 += 1;
         slot.1.push(written.loc);
     }
-    let declared: BTreeSet<String> = krate.decls.iter().map(|d| strip_raw(&d.name)).collect();
+    let declared: BTreeSet<&str> = krate.decls.iter().map(|d| strip_raw(&d.name)).collect();
     let mut bare_names: BTreeMap<String, usize> = BTreeMap::new();
     for item in groups.keys() {
         if let Some(bare) = bare_name(item) {
@@ -110,12 +111,25 @@ pub(crate) fn find_hiding(krate: &Crate, attached: impl Fn(usize) -> bool) -> Ve
             }
         })
         .collect();
-    entries.sort_by(|a, b| path_order(&segments(&a.item), &segments(&b.item)));
+    entries.sort_by(|a, b| item_order(&a.item, &b.item));
     entries
 }
 
-fn segments(path: &str) -> Vec<String> {
-    path.split("::").map(str::to_owned).collect()
+/// Compares `::`-separated paths segment by segment with [`name_order`]; a
+/// prefix sorts first.
+fn item_order(a: &str, b: &str) -> Ordering {
+    let (mut xs, mut ys) = (a.split("::"), b.split("::"));
+    loop {
+        match (xs.next(), ys.next()) {
+            (Some(x), Some(y)) => match name_order(x, y) {
+                Ordering::Equal => {}
+                order => return order,
+            },
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+        }
+    }
 }
 
 /// Returns the last segment of a standard item's path, such as `Display`
@@ -129,7 +143,7 @@ fn bare_name(item: &str) -> Option<&str> {
 /// standard item the crate uses has the same bare name.
 fn preferred(
     item: &str,
-    declared: &BTreeSet<String>,
+    declared: &BTreeSet<&str>,
     bare_names: &BTreeMap<String, usize>,
 ) -> Option<String> {
     let bare = bare_name(item)?;
@@ -155,21 +169,19 @@ fn spelling(r: &TypeRef) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::path::Path;
 
     use super::*;
+    use crate::{attach, collect, modtree, resolve};
 
     /// Runs the crate source through the same steps as a real run, and
     /// returns each entry's item with its spellings and their counts.
     fn entries(lib: &str) -> Vec<(String, Vec<(String, usize)>)> {
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("lib.rs"), lib).unwrap();
-        let tree = crate::modtree::walk(tmp.path(), "src/lib.rs").unwrap();
-        let mut krate = crate::collect::collect(tree, tmp.path(), "t", "t");
-        crate::resolve::resolve(&mut krate);
-        crate::attach::attach(&mut krate);
+        let dir = Path::new(".");
+        let tree = modtree::walk_text(dir, "src/lib.rs", lib);
+        let mut krate = collect::collect(tree, dir, "t", "t");
+        resolve::resolve(&mut krate);
+        attach::attach(&mut krate);
         find(&krate)
             .into_iter()
             .map(|entry| {
@@ -179,79 +191,70 @@ mod tests {
             .collect()
     }
 
-    fn spelled(texts: &[(&str, usize)]) -> Vec<(String, usize)> {
-        texts.iter().map(|&(t, n)| (t.to_owned(), n)).collect()
-    }
+    type Expected<'a> = &'a [(&'a str, &'a [(&'a str, usize)])];
 
-    #[test]
-    fn a_derive_beside_one_impl_spelling_is_no_entry() {
-        let lib = "use std::fmt;\n\
-                   #[derive(Debug)]\n\
-                   pub struct Gauge;\n\
-                   pub struct Dial;\n\
-                   impl fmt::Debug for Dial {}\n";
-        assert_eq!(entries(lib), Vec::new());
-    }
-
-    #[test]
-    fn a_derive_adds_no_count_to_an_entry() {
-        let lib = "use std::fmt;\n\
-                   #[derive(Debug)]\n\
-                   pub struct Gauge;\n\
-                   pub struct Dial;\n\
-                   pub struct Knob;\n\
-                   impl fmt::Debug for Dial {}\n\
-                   impl std::fmt::Debug for Knob {}\n";
-        assert_eq!(
-            entries(lib),
-            [(
-                "std::fmt::Debug".to_owned(),
-                spelled(&[("fmt::Debug", 1), ("std::fmt::Debug", 1)])
-            )]
-        );
-    }
-
-    #[test]
-    fn a_derive_is_left_out_however_it_is_written_or_attached() {
-        let lib = "use serde::Serialize;\n\
-                   #[derive(Serialize)]\n\
-                   pub struct A;\n\
-                   #[derive(serde::Serialize)]\n\
-                   pub struct B;\n\
-                   #[cfg_attr(feature = \"x\", derive(Clone))]\n\
-                   pub struct C;\n\
-                   #[derive(core::clone::Clone)]\n\
-                   pub struct D;\n\
-                   impl std::clone::Clone for E {}\n\
-                   pub struct E;\n";
-        assert_eq!(entries(lib), Vec::new());
-    }
-
-    #[test]
-    fn names_that_are_not_derives_still_count() {
-        let lib = "use serde::Serialize;\n\
-                   pub struct A { pub one: Option<u8>, pub two: std::option::Option<u8> }\n\
-                   impl Serialize for A {}\n\
-                   impl serde::Serialize for B {}\n\
-                   pub struct B;\n";
-        assert_eq!(
-            entries(lib),
-            [
+    const SPELLING_CASES: &[(&str, &str, Expected<'_>)] = &[
+        (
+            "derive beside one impl is no entry",
+            "use std::fmt;\n#[derive(Debug)]\npub struct Gauge;\npub struct Dial;\n\
+             impl fmt::Debug for Dial {}\n",
+            &[],
+        ),
+        (
+            "derive adds no count to entry",
+            "use std::fmt;\n#[derive(Debug)]\npub struct Gauge;\npub struct Dial;\n\
+             pub struct Knob;\nimpl fmt::Debug for Dial {}\nimpl std::fmt::Debug for Knob {}\n",
+            &[(
+                "std::fmt::Debug",
+                &[("fmt::Debug", 1), ("std::fmt::Debug", 1)],
+            )],
+        ),
+        (
+            "derive omitted however written or attached",
+            "use serde::Serialize;\n#[derive(Serialize)]\npub struct A;\n\
+             #[derive(serde::Serialize)]\npub struct B;\n\
+             #[cfg_attr(feature = \"x\", derive(Clone))]\npub struct C;\n\
+             #[derive(core::clone::Clone)]\npub struct D;\n\
+             impl std::clone::Clone for E {}\npub struct E;\n",
+            &[],
+        ),
+        (
+            "non-derive names still count",
+            "use serde::Serialize;\n\
+             pub struct A { pub one: Option<u8>, pub two: std::option::Option<u8> }\n\
+             impl Serialize for A {}\nimpl serde::Serialize for B {}\npub struct B;\n",
+            &[
                 (
-                    "serde::Serialize".to_owned(),
-                    spelled(&[("serde::Serialize", 1), ("Serialize", 1)])
+                    "serde::Serialize",
+                    &[("serde::Serialize", 1), ("Serialize", 1)],
                 ),
                 (
-                    "std::option::Option".to_owned(),
-                    spelled(&[("Option", 1), ("std::option::Option", 1)])
+                    "std::option::Option",
+                    &[("Option", 1), ("std::option::Option", 1)],
                 ),
-            ]
-        );
+            ],
+        ),
+    ];
+
+    #[test]
+    fn spelling_cases() {
+        for &(label, lib, expected) in SPELLING_CASES {
+            let want: Vec<(String, Vec<(String, usize)>)> = expected
+                .iter()
+                .map(|&(item, spellings)| {
+                    (
+                        item.to_owned(),
+                        spellings.iter().map(|&(t, n)| (t.to_owned(), n)).collect(),
+                    )
+                })
+                .collect();
+            assert_eq!(entries(lib), want, "{label}");
+        }
     }
 
     #[test]
     fn a_standard_item_prefers_its_bare_name_unless_the_name_is_taken() {
-        let declared: BTreeSet<String> = ["Duration".to_owned()].into();
+        let declared: BTreeSet<&str> = ["Duration"].into();
         let bare_names: BTreeMap<String, usize> = [("Display", 1), ("Duration", 1), ("Write", 2)]
             .map(|(name, count)| (name.to_owned(), count))
             .into();

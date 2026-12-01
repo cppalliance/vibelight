@@ -10,8 +10,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use syn::Item;
+use proc_macro2::Span;
 use syn::spanned::Spanned;
+use syn::{File, Item};
 
 use crate::support::{copy_dir, fixture_names, fixtures, has_ext, input_of, outputs, rust_files};
 
@@ -80,7 +81,7 @@ fn split_lines(text: &str) -> Vec<String> {
 }
 
 /// Rewrites a file with `edit`, which returns `None` to leave it alone.
-fn edit(path: &Path, edit: impl FnOnce(&str, &syn::File) -> Option<String>) {
+fn edit(path: &Path, edit: impl FnOnce(&str, &File) -> Option<String>) {
     let Ok(text) = fs::read_to_string(path) else {
         return;
     };
@@ -93,7 +94,7 @@ fn edit(path: &Path, edit: impl FnOnce(&str, &syn::File) -> Option<String>) {
 }
 
 /// Converts a span's 1-based line to a 0-based line index.
-fn line(span: proc_macro2::Span, end: bool) -> usize {
+fn line(span: Span, end: bool) -> usize {
     let at = if end { span.end() } else { span.start() };
     at.line - 1
 }
@@ -195,7 +196,7 @@ struct Cuttable {
 
 /// Finds the inherent impls whose header ends in `{`, whose closing line
 /// is only `}`, and that have no comment above them.
-fn cuttable(lines: &[String], file: &syn::File) -> Vec<Cuttable> {
+fn cuttable(lines: &[String], file: &File) -> Vec<Cuttable> {
     let mut out = Vec::new();
     for item in &file.items {
         let Item::Impl(i) = item else {

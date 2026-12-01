@@ -1,17 +1,19 @@
 //! Prints the document as one page of the HTML file, with every type
 //! linked: the sidebar and the page's content, which the file holds packed
-//! (see `browse`). A code block prints
-//! its leading doc lines as prose, then its code lines, each run of member
-//! comment lines in its own box.
+//! (see `browse`). A code block prints its leading doc lines as prose, then
+//! its code lines, each run of member comment lines in its own box, with a
+//! code span for each matched pair of backticks, a link for each type name,
+//! and a link to the source line for each member name.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::slice;
 
 use crate::html::document::{Document, Inline, Item, Link, Node};
-use crate::html::layout::groups::{is_label, is_open};
-use crate::html::layout::marker::Marker;
-use crate::html::layout::{Block, Line, Span, span_text};
-use crate::model::{Loc, TypeRef, ValueRef};
+use crate::html::layout::{Block, Line, Marker, Span, is_label, is_open, span_text};
+use crate::model::{CrossRef, Loc, Reach, TypeRef, ValueRef};
+use crate::stamp;
 
 /// The least indentation a comment line needs to be the comment of a member,
 /// or of a base's impl, and so go in a box: a comment at indent 0 states the
@@ -95,17 +97,13 @@ pub(crate) struct Page<'a> {
 
 /// The heading id of each item of the run that a facade's page shows, by
 /// the index of the target that defines it and the item.
-pub(crate) type ApiIds = BTreeMap<(usize, crate::model::Reach), String>;
+pub(crate) type ApiIds = BTreeMap<(usize, Reach), String>;
 
 impl Page<'_> {
-    pub(crate) fn refs(&self) -> &[TypeRef] {
-        &self.doc.refs
-    }
-
     /// Writes the top of the page: the stamp, the title, and the crate docs.
     /// The overview holds the legend, once for every page.
     fn head(&self, out: &mut String, stamp: &str) {
-        let _ = writeln!(out, "{}", crate::stamp::html_paragraph(stamp));
+        let _ = writeln!(out, "{}", stamp::html_paragraph(stamp));
         let _ = writeln!(
             out,
             "<h1 id=\"{}\">{}</h1>",
@@ -149,9 +147,16 @@ impl Page<'_> {
                     } else if i > 1 {
                         out.push_str(", ");
                     }
-                    out.push_str(&source_link(&source.link));
+                    write_source_link(out, &source.link);
                     if !source.members.is_empty() {
-                        let _ = write!(out, " ({})", escape(&source.members.join(", ")));
+                        out.push_str(" (");
+                        for (j, member) in source.members.iter().enumerate() {
+                            if j > 0 {
+                                out.push_str(", ");
+                            }
+                            out.push_str(&escape(member));
+                        }
+                        out.push(')');
                     }
                     if let Some(via) = &source.via {
                         let _ = write!(out, " written by <code>{}</code>", escape(via));
@@ -173,11 +178,9 @@ impl Page<'_> {
                 }
                 let _ = write!(out, "<b class=\"m\">{}</b> {}", escape(label), escape(text));
                 if let Some(link) = source {
-                    let _ = write!(
-                        out,
-                        " <span class=\"src\">(source: {})</span>",
-                        source_link(link)
-                    );
+                    out.push_str(" <span class=\"src\">(source: ");
+                    write_source_link(out, link);
+                    out.push_str(")</span>");
                 }
                 out.push_str("</p>\n");
             }
@@ -191,16 +194,7 @@ impl Page<'_> {
         if doc == 0 {
             return;
         }
-        let spans = |out: &mut String, spans: &[Span]| self.ticked(out, &unmarked(spans));
-        let text_of = |span: &Span| span_text(span, self.refs()).to_owned();
-        crate::html::render_prose::block(
-            out,
-            &block.lines[..doc],
-            &crate::html::render_prose::InlineRenderer {
-                spans: &spans,
-                text_of: &text_of,
-            },
-        );
+        self.prose(out, &block.lines[..doc], true);
     }
 
     fn list(&self, out: &mut String, items: &[Item], class: &str) {
@@ -235,7 +229,7 @@ impl Page<'_> {
                 }
                 Inline::Code(spans) => {
                     out.push_str("<code>");
-                    self.spans(out, spans);
+                    self.spans(out, spans, false);
                     out.push_str("</code>");
                 }
                 Inline::Anchor { text, id, strong } => {
@@ -253,12 +247,14 @@ impl Page<'_> {
                     let _ = write!(out, "<a href=\"#{}\">{}</a>", attr(target), escape(text));
                 }
                 Inline::Source(links) => {
-                    let links: Vec<String> = links.iter().map(source_link).collect();
-                    let _ = write!(
-                        out,
-                        " <span class=\"src\">(source: {})</span>",
-                        links.join(", ")
-                    );
+                    out.push_str(" <span class=\"src\">(source: ");
+                    for (i, link) in links.iter().enumerate() {
+                        if i > 0 {
+                            out.push_str(", ");
+                        }
+                        write_source_link(out, link);
+                    }
+                    out.push_str(")</span>");
                 }
                 Inline::Break => out.push_str("<br>"),
             }
@@ -270,16 +266,7 @@ impl Page<'_> {
         if doc > 0 {
             // The prose path uses the same tick scan as a code line, so a
             // backticked name in a doc comment prints in the code font.
-            let spans = |out: &mut String, spans: &[Span]| self.ticked(out, spans);
-            let text_of = |span: &Span| span_text(span, self.refs()).to_owned();
-            crate::html::render_prose::block(
-                out,
-                &block.lines[..doc],
-                &crate::html::render_prose::InlineRenderer {
-                    spans: &spans,
-                    text_of: &text_of,
-                },
-            );
+            self.prose(out, &block.lines[..doc], false);
         }
         let rest = &block.lines[doc..];
         if rest.is_empty() {
@@ -288,6 +275,151 @@ impl Page<'_> {
         out.push_str("<pre><code>");
         self.code_lines(out, rest);
         out.push_str("</code></pre>\n");
+    }
+
+    /// Writes `lines` as prose: paragraphs, bullets, subheadings, and fenced
+    /// code. The lines arrive as [`Span`]s so type names inside comments still
+    /// link. When `strip_fence_markers` is set, comment markers inside fenced
+    /// code are omitted.
+    fn prose(&self, out: &mut String, lines: &[Line], strip_fence_markers: bool) {
+        let refs = &self.doc.refs;
+        let mut paragraph: Vec<Vec<Span>> = Vec::new();
+        let mut bullets: Vec<Vec<Vec<Span>>> = Vec::new();
+        let mut fence: Option<(char, usize)> = None;
+        let mut in_bullet = false;
+        out.push_str("<div class=\"doc\">\n");
+
+        for line in lines {
+            let text = plain_text(line, refs);
+            let trimmed = text.trim();
+
+            if let Some(mark) = fence {
+                if closes(trimmed, mark) {
+                    out.push_str("</code></pre>\n");
+                    fence = None;
+                } else {
+                    self.ticked(out, &line.spans, strip_fence_markers);
+                    out.push('\n');
+                }
+                continue;
+            }
+
+            if let Some(opening) = fence_open(trimmed) {
+                self.flush_prose(out, &mut paragraph, &mut bullets);
+                in_bullet = false;
+                out.push_str("<pre><code>");
+                fence = Some(opening);
+                continue;
+            }
+
+            if trimmed.is_empty() {
+                self.flush_prose(out, &mut paragraph, &mut bullets);
+                in_bullet = false;
+                continue;
+            }
+
+            if let Some(words) = trimmed
+                .strip_prefix("## ")
+                .or_else(|| trimmed.strip_prefix("# "))
+            {
+                self.flush_prose(out, &mut paragraph, &mut bullets);
+                in_bullet = false;
+                subheading(out, words);
+                continue;
+            }
+
+            let lead = text.chars().count() - text.trim_start().chars().count();
+            let bullet = trimmed.starts_with("- ") || trimmed.starts_with("* ");
+            let mut left = if bullet { lead + 2 } else { lead };
+            let mut body: Vec<Span> = Vec::new();
+            for span in &line.spans {
+                match span {
+                    Span::Marker(_) => {}
+                    Span::DocRef(_) | Span::Ref(_) => {
+                        if left == 0 {
+                            body.push(span.clone());
+                        }
+                    }
+                    other => {
+                        let text = span_text(other, refs);
+                        let count = text.chars().count();
+                        if left >= count {
+                            left -= count;
+                            continue;
+                        }
+                        let kept: String = text.chars().skip(left).collect();
+                        left = 0;
+                        if !kept.is_empty() {
+                            body.push(Span::Comment(kept));
+                        }
+                    }
+                }
+            }
+            if bullet {
+                self.flush_paragraph(out, &mut paragraph);
+                bullets.push(vec![body]);
+                in_bullet = true;
+                continue;
+            }
+            if in_bullet {
+                if let Some(last) = bullets.last_mut() {
+                    last.push(body);
+                    continue;
+                }
+            }
+            paragraph.push(body);
+        }
+
+        self.flush_prose(out, &mut paragraph, &mut bullets);
+        if fence.is_some() {
+            out.push_str("</code></pre>\n");
+        }
+        out.push_str("</div>\n");
+    }
+
+    /// Ends a paragraph and a bullet list.
+    fn flush_prose(
+        &self,
+        out: &mut String,
+        paragraph: &mut Vec<Vec<Span>>,
+        bullets: &mut Vec<Vec<Vec<Span>>>,
+    ) {
+        self.flush_paragraph(out, paragraph);
+        self.flush_bullets(out, bullets);
+    }
+
+    /// Writes the paragraph being built, if any.
+    fn flush_paragraph(&self, out: &mut String, paragraph: &mut Vec<Vec<Span>>) {
+        if paragraph.is_empty() {
+            return;
+        }
+        out.push_str("<p>");
+        for (index, line) in paragraph.drain(..).enumerate() {
+            if index > 0 {
+                out.push(' ');
+            }
+            self.ticked(out, &line, false);
+        }
+        out.push_str("</p>\n");
+    }
+
+    /// Writes the bullet list being built, if any.
+    fn flush_bullets(&self, out: &mut String, bullets: &mut Vec<Vec<Vec<Span>>>) {
+        if bullets.is_empty() {
+            return;
+        }
+        out.push_str("<ul>\n");
+        for bullet in bullets.drain(..) {
+            out.push_str("<li>");
+            for (index, line) in bullet.iter().enumerate() {
+                if index > 0 {
+                    out.push(' ');
+                }
+                self.ticked(out, line, false);
+            }
+            out.push_str("</li>\n");
+        }
+        out.push_str("</ul>\n");
     }
 
     /// Writes a block's code lines, each run of member comment lines in its
@@ -327,7 +459,6 @@ impl Page<'_> {
                     // that newline, and any blank comment line, into one
                     // space: the comment reflows as one paragraph.
                     out.push('\n');
-                    self.comment_line(out, line);
                 } else {
                     if !first && !after_box {
                         out.push('\n');
@@ -350,7 +481,59 @@ impl Page<'_> {
                         line.indent, BOX_PADDING
                     );
                     open_box = true;
-                    self.comment_line(out, line);
+                }
+                let mut started = false;
+                let mut trimmed: Vec<Span> = Vec::with_capacity(line.spans.len());
+                for span in &line.spans {
+                    if started {
+                        trimmed.push(span.clone());
+                        continue;
+                    }
+                    match span {
+                        Span::Marker(_) => {}
+                        Span::Comment(text) => match text.trim_start() {
+                            "" => {}
+                            rest => {
+                                started = true;
+                                trimmed.push(Span::Comment(rest.to_owned()));
+                            }
+                        },
+                        Span::Key(_)
+                        | Span::Code(_)
+                        | Span::Ref(_)
+                        | Span::Dim(_)
+                        | Span::DocRef(_)
+                        | Span::Label(_)
+                        | Span::Name(..)
+                        | Span::Value(..)
+                        | Span::Fn(..)
+                        | Span::DimOpen
+                        | Span::DimClose => {
+                            started = true;
+                            trimmed.push(span.clone());
+                        }
+                    }
+                }
+                // A `cfg` line is a condition and a `# Errors` line is a heading, so
+                // neither runs into the prose: each keeps its own line inside the
+                // reflowed paragraph.
+                let cfg =
+                    matches!(line.spans.first(), Some(Span::Marker(m)) if *m == Marker::CFG.spaced);
+                let heading =
+                    matches!(trimmed.first(), Some(Span::Comment(text)) if is_heading(text));
+                let class = if cfg {
+                    "cfg"
+                } else if heading {
+                    "sec"
+                } else {
+                    ""
+                };
+                if !class.is_empty() {
+                    let _ = write!(out, "<span class=\"{class}\">");
+                }
+                self.ticked(out, &trimmed, false);
+                if !class.is_empty() {
+                    out.push_str("</span>");
                 }
                 blanks = 0;
                 after_box = false;
@@ -382,70 +565,320 @@ impl Page<'_> {
         }
     }
 
-    /// Writes a boxed member comment line's text, which the box's own
-    /// `white-space: normal` reflows with the lines around it. The box's
-    /// margin and padding put the text on the member's column, so any
-    /// whitespace the comment marker and the source comment left at the start
-    /// is dropped rather than pushing the first word off that column.
-    fn comment_line(&self, out: &mut String, line: &Line) {
-        let mut started = false;
-        let mut trimmed: Vec<Span> = Vec::new();
-        for span in &line.spans {
-            if started {
-                trimmed.push(span.clone());
-                continue;
+    /// Writes one line of a block: its indent, its spans, and its trailing
+    /// comment.
+    pub(crate) fn line(&self, out: &mut String, line: &Line) {
+        if !line.spans.is_empty() {
+            for _ in 0..line.indent {
+                out.push(' ');
             }
+        }
+        // The marker's own text carried the space between it and the
+        // comment, and the marker is not printed, so that one space is added
+        // back here.
+        if let Some(Span::Marker(marker)) = line.spans.first() {
+            if marker.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+        self.ticked(out, &line.spans, false);
+        if let Some(trailing) = &line.trailing {
+            let _ = write!(out, " <span class=\"c\">{}</span>", escape(trailing));
+        }
+    }
+
+    /// Writes a line's spans, turning each matched pair of backticks in a
+    /// comment into a code span. A run of ticks opens one only when none is
+    /// open, and closes it only when its length equals the open run's, as a
+    /// code span in a doc comment does. A line with no comment spans takes
+    /// the plain path.
+    fn ticked(&self, out: &mut String, spans: &[Span], strip_markers: bool) {
+        if !spans
+            .iter()
+            .any(|span| matches!(span, Span::Comment(_) | Span::DocRef(_)))
+        {
+            self.spans(out, spans, strip_markers);
+            return;
+        }
+        let mut open: Option<usize> = None;
+        let mut buf = String::new();
+        for span in spans {
             match span {
-                Span::Marker(_) => {}
-                Span::Comment(text) => match text.trim_start() {
-                    "" => {}
-                    rest => {
-                        started = true;
-                        trimmed.push(Span::Comment(rest.to_owned()));
+                Span::Marker(_) if strip_markers => {}
+                Span::Marker(marker) => Self::piece(out, false, &escape(marker_word(marker))),
+                Span::Comment(text) => {
+                    let mut rest = text.as_str();
+                    while let Some(at) = rest.find('`') {
+                        let run = rest[at..].chars().take_while(|&c| c == '`').count();
+                        Self::piece(out, open.is_some(), &escape(&rest[..at]));
+                        match open {
+                            None => open = Some(run),
+                            Some(length) if length == run => open = None,
+                            Some(_) => {
+                                out.push_str("<code>");
+                                for _ in 0..run {
+                                    out.push('`');
+                                }
+                                out.push_str("</code>");
+                            }
+                        }
+                        rest = &rest[at + run..];
                     }
-                },
-                Span::DocRef(_) | Span::Ref(_) => {
-                    started = true;
-                    trimmed.push(span.clone());
+                    Self::piece(out, open.is_some(), &escape(rest));
                 }
                 other => {
-                    started = true;
-                    trimmed.push(other.clone());
+                    buf.clear();
+                    self.spans(&mut buf, slice::from_ref(other), strip_markers);
+                    Self::piece(out, open.is_some(), &buf);
                 }
             }
         }
-        // A `cfg` line is a condition and a `# Errors` line is a heading, so
-        // neither runs into the prose: each keeps its own line inside the
-        // reflowed paragraph.
-        let cfg = matches!(line.spans.first(), Some(Span::Marker(m)) if *m == Marker::CFG.spaced);
-        let heading = matches!(trimmed.first(), Some(Span::Comment(text)) if is_heading(text));
-        let class = if cfg {
-            "cfg"
-        } else if heading {
-            "sec"
-        } else {
-            ""
-        };
-        if !class.is_empty() {
-            let _ = write!(out, "<span class=\"{class}\">");
+    }
+
+    /// Writes one piece of a comment line, inside a code span when `code` is
+    /// set and inside the comment color otherwise.
+    fn piece(out: &mut String, code: bool, html: &str) {
+        if html.is_empty() {
+            return;
         }
-        self.ticked(out, &trimmed);
-        if !class.is_empty() {
+        if code {
+            let _ = write!(out, "<code>{html}</code>");
+        } else {
+            let _ = write!(out, "<span class=\"c\">{html}</span>");
+        }
+    }
+
+    /// Writes a run of spans a span at a time, each comment run wrapped in
+    /// the comment color.
+    fn spans(&self, out: &mut String, spans: &[Span], strip_markers: bool) {
+        let mut in_comment = false;
+        // True inside a dim run, where a type name links only to a heading
+        // of the page.
+        let mut dim = false;
+        for span in spans {
+            if strip_markers && matches!(span, Span::Marker(_)) {
+                continue;
+            }
+            let comment = matches!(span, Span::Comment(_) | Span::DocRef(_));
+            if comment && !in_comment {
+                out.push_str("<span class=\"c\">");
+            } else if !comment && in_comment {
+                out.push_str("</span>");
+            }
+            in_comment = comment;
+            match span {
+                Span::Key(text) => {
+                    let _ = write!(out, "<span class=\"k\">{}</span>", escape(text));
+                }
+                Span::Marker(marker) => {
+                    let word = marker_word(marker);
+                    if !word.is_empty() {
+                        let _ = write!(out, "<span class=\"c\">{}</span>", escape(word));
+                    }
+                }
+                Span::Dim(text) => {
+                    let _ = write!(out, "<span class=\"dim\">{}</span>", escape(text));
+                }
+                Span::Code(text) | Span::Comment(text) => out.push_str(&escape(text)),
+                Span::DimOpen => {
+                    dim = true;
+                    out.push_str("<span class=\"dim\">");
+                }
+                Span::DimClose => {
+                    dim = false;
+                    out.push_str("</span>");
+                }
+                Span::Ref(id) if dim => self.quiet_reference(out, *id),
+                Span::Ref(id) | Span::DocRef(id) => {
+                    let reference = &self.doc.refs[*id];
+                    let reach = local_reach(reference);
+                    if let (Some(reach), Some((_, own))) = (reach, self.api) {
+                        if self.api_link(out, &reference.text, own, reach) {
+                            continue;
+                        }
+                    }
+                    let local = match reach {
+                        Some(Reach::Decl(target)) => self.doc.decl_ids.get(target),
+                        Some(Reach::Value(value)) => self.doc.value_ids.get(&value),
+                        None => None,
+                    };
+                    match (local, reference.foreign) {
+                        (Some(href), _) if href.is_empty() => {
+                            out.push_str(&escape(&reference.text));
+                        }
+                        (Some(href), _) => match self.foreign {
+                            Some(file) => {
+                                let _ = write!(
+                                    out,
+                                    "<a class=\"cross\" href=\"{}#{}\">{}</a>",
+                                    attr(file),
+                                    attr(href),
+                                    escape(&reference.text)
+                                );
+                            }
+                            None => {
+                                let _ = write!(
+                                    out,
+                                    "<a href=\"#{}\">{}</a>",
+                                    attr(href),
+                                    escape(&reference.text)
+                                );
+                            }
+                        },
+                        (None, Some(to)) => self.cross(out, &reference.text, to),
+                        (None, None) => out.push_str(&escape(&reference.text)),
+                    }
+                }
+                Span::Label(label) => {
+                    let _ = write!(out, "<b class=\"m\">{}</b>", escape(label));
+                }
+                Span::Name(text, loc) => self.name(out, text, *loc, None),
+                Span::Value(text, loc, value) => {
+                    let id =
+                        (self.doc.value_ids.get(value).map(String::as_str)).filter(|_| self.ids);
+                    self.name(out, text, *loc, id);
+                }
+                Span::Fn(text, loc, id) => self.name(out, text, *loc, id.as_deref()),
+            }
+        }
+        if in_comment {
             out.push_str("</span>");
+        }
+    }
+
+    /// Writes a member or item name: a link to its source line when links
+    /// are on, otherwise a span, with its id when it has one.
+    fn name(&self, out: &mut String, text: &str, loc: Loc, id: Option<&str>) {
+        let id = id.filter(|id| !id.is_empty());
+        let tag = if let Some(link) = self.member_links {
+            let _ = write!(out, "<a class=\"src\" href=\"{}\"", attr(&link(loc)));
+            "a"
+        } else {
+            out.push_str("<span class=\"src\"");
+            "span"
+        };
+        if let Some(id) = id {
+            let _ = write!(out, " id=\"{}\"", attr(id));
+        }
+        let _ = write!(out, ">{}</{tag}>", escape(text));
+    }
+
+    /// Writes a type name of a dim run, as the private data of a facade's
+    /// page holds: a link to the item's heading when the page shows the
+    /// item, and plain text otherwise, since a user of the facade can name
+    /// nothing else.
+    fn quiet_reference(&self, out: &mut String, id: usize) {
+        let reference = &self.doc.refs[id];
+        let linked = match (local_reach(reference), self.api, reference.foreign) {
+            (Some(reach), Some((_, krate)), _) => self.api_link(out, &reference.text, krate, reach),
+            (None, _, Some(to)) => self.api_link(out, &reference.text, to.krate, to.reach),
+            _ => false,
+        };
+        if !linked {
+            out.push_str(&escape(&reference.text));
+        }
+    }
+
+    /// Writes `text` as a link to the heading of an item a facade's page
+    /// shows, when this is that page and it shows the item, and says
+    /// whether it did.
+    fn api_link(&self, out: &mut String, text: &str, krate: usize, reach: Reach) -> bool {
+        let Some(id) = self.api.and_then(|(api, _)| api.get(&(krate, reach))) else {
+            return false;
+        };
+        let _ = write!(out, "<a href=\"#{}\">{}</a>", attr(id), escape(text));
+        true
+    }
+
+    /// Writes `text` as a link into the page of the other crate of the run
+    /// that holds `to`, or as plain text when the run holds no page or
+    /// anchor for it.
+    fn cross(&self, out: &mut String, text: &str, to: CrossRef) {
+        if self.api_link(out, text, to.krate, to.reach) {
+            return;
+        }
+        let target = self.run.get(to.krate).and_then(|page| {
+            let anchor = match to.reach {
+                Reach::Decl(decl) => page.ids.get(decl)?,
+                Reach::Value(value) => page.values.get(&value)?,
+            };
+            (!anchor.is_empty()).then_some((&page.file, anchor))
+        });
+        match target {
+            Some((file, anchor)) => {
+                let _ = write!(
+                    out,
+                    "<a class=\"cross\" href=\"{}#{}\">{}</a>",
+                    attr(file),
+                    attr(anchor),
+                    escape(text)
+                );
+            }
+            None => out.push_str(&escape(text)),
         }
     }
 }
 
-fn source_link(link: &Link) -> String {
-    format!(
+/// Returns the local item a reference resolves to, if any.
+fn local_reach(reference: &TypeRef) -> Option<Reach> {
+    match (reference.decl(), reference.value()) {
+        (Some(target), _) => Some(Reach::Decl(target)),
+        (None, Some(value)) => Some(Reach::Value(value)),
+        (None, None) => None,
+    }
+}
+
+/// Writes a markdown heading as the page's smallest heading.
+fn subheading(out: &mut String, words: &str) {
+    out.push_str("<h4>");
+    out.push_str(&escape(words.trim()));
+    out.push_str("</h4>\n");
+}
+
+/// Returns a line's printed text with its markers dropped, which is what
+/// decides how the line classifies.
+fn plain_text(line: &Line, refs: &[TypeRef]) -> String {
+    line.spans
+        .iter()
+        .filter(|span| !matches!(span, Span::Marker(_)))
+        .map(|span| span_text(span, refs))
+        .collect()
+}
+
+/// Tells whether a line closes the fence `(mark, count)`.
+fn closes(trimmed: &str, (mark, count): (char, usize)) -> bool {
+    !trimmed.is_empty() && trimmed.chars().all(|c| c == mark) && trimmed.len() >= count
+}
+
+/// Returns the fence a line opens, when it opens one: three or more
+/// backticks or tildes and nothing after them.
+fn fence_open(trimmed: &str) -> Option<(char, usize)> {
+    let mark = trimmed.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let count = trimmed.chars().take_while(|&c| c == mark).count();
+    (count >= 3 && trimmed[count..].trim().is_empty()).then_some((mark, count))
+}
+
+/// Returns the word a comment marker carries, which the page prints:
+/// `cfg: ` for `// cfg: `, and nothing for the bare `//`, `///`, and `//!`,
+/// whose slashes the page leaves out.
+fn marker_word(marker: &str) -> &str {
+    marker.trim_start_matches(['/', '!']).trim_start()
+}
+
+fn write_source_link(out: &mut String, link: &Link) {
+    let _ = write!(
+        out,
         "<a href=\"{}\">{}</a>",
         attr(&link.target),
         escape(&link.text)
-    )
+    );
 }
 
 /// Escapes text for HTML content.
-pub(crate) fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> Cow<'_, str> {
+    if !text.bytes().any(|b| matches!(b, b'&' | b'<' | b'>')) {
+        return Cow::Borrowed(text);
+    }
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -455,12 +888,25 @@ pub(crate) fn escape(text: &str) -> String {
             _ => out.push(c),
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Escapes text for an attribute value in double quotes.
-pub(crate) fn attr(text: &str) -> String {
-    escape(text).replace('"', "&quot;")
+pub(crate) fn attr(text: &str) -> Cow<'_, str> {
+    if !text.bytes().any(|b| matches!(b, b'&' | b'<' | b'>' | b'"')) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Tells whether a comment line is a heading such as `# Errors`: one to six
@@ -477,16 +923,6 @@ fn gaps(out: &mut String, count: usize, class: &str) {
     for _ in 0..count {
         let _ = write!(out, "<span class=\"{class}\"></span>");
     }
-}
-
-/// Returns spans without the markers that open comment lines, which prose
-/// leaves out.
-fn unmarked(spans: &[Span]) -> Vec<Span> {
-    spans
-        .iter()
-        .filter(|span| !matches!(span, Span::Marker(_)))
-        .cloned()
-        .collect()
 }
 
 /// Returns how many of a block's leading lines are doc comment lines, the
@@ -507,14 +943,21 @@ fn leading_doc(lines: &[Line]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::html::layout::groups::{Entry, Labels, Sections, add, join_sections};
-    use crate::html::layout::plain;
+    use crate::html::layout::{Entry, Labels, Sections, add, join_sections, plain};
     use crate::html::render_style::STYLE;
+    use crate::model::Res;
 
     #[test]
     fn escapes_markup() {
         assert_eq!(escape("Vec<&'a T>"), "Vec&lt;&amp;'a T&gt;");
         assert_eq!(attr("a\"b"), "a&quot;b");
+    }
+
+    #[test]
+    fn a_heading_escapes_markup() {
+        let mut out = String::new();
+        subheading(&mut out, " Vec<&T> ");
+        assert_eq!(out, "<h4>Vec&lt;&amp;T&gt;</h4>\n");
     }
 
     #[test]
@@ -524,19 +967,7 @@ mod tests {
 
     /// Renders code lines on a page that has nothing to link to.
     fn code(lines: &[Line]) -> String {
-        let doc = Document {
-            title: String::new(),
-            id: String::new(),
-            crate_docs: None,
-            contents: Vec::new(),
-            symbols: Vec::new(),
-            kill_summary: String::new(),
-            kill: Vec::new(),
-            sections: Vec::new(),
-            refs: Vec::new(),
-            decl_ids: Vec::new(),
-            value_ids: BTreeMap::new(),
-        };
+        let doc = Document::default();
         let page = Page {
             doc: &doc,
             member_links: None,
@@ -580,24 +1011,17 @@ mod tests {
             repeats: Vec::new(),
         };
         let label = (0, "pub".to_owned());
-        let mut sections = Sections::new();
+        let mut sections = Sections::<1>::new();
         add(
             &mut sections,
             label.clone(),
-            1,
             0,
             member("The first.", "first()"),
         );
-        add(
-            &mut sections,
-            label,
-            1,
-            0,
-            member("The second.", "second()"),
-        );
+        add(&mut sections, label, 0, member("The second.", "second()"));
         let mut block = Block::default();
         let sets = [sections, Sections::new()];
-        join_sections(Vec::new(), sets, Labels::Every, &mut block);
+        join_sections([], sets, Labels::Every, &mut block);
         assert_eq!(
             code(&block.lines),
             format!(
@@ -643,6 +1067,90 @@ mod tests {
                 boxed("mc", "The second."),
             ),
             "a struct's first member has no label above it, so its comment sits under the brace"
+        );
+    }
+
+    /// A page holding one function name with an id, one name that links to
+    /// that function, and one that links to a constant of crate 1.
+    fn value_page() -> (Document, [Anchors; 2]) {
+        let run_fn = ValueRef { module: 0, item: 0 };
+        let limit = ValueRef { module: 0, item: 1 };
+        let name = |text: &str, value: Option<ValueRef>, foreign: Option<CrossRef>| TypeRef {
+            text: text.into(),
+            path: vec![text.into()],
+            global: false,
+            module: 0,
+            generics: Vec::new(),
+            comment: true,
+            may_be_value: true,
+            res: value.map(Res::Value),
+            written: None,
+            foreign,
+        };
+        let reach = CrossRef {
+            krate: 1,
+            reach: Reach::Value(limit),
+        };
+        let line = Line {
+            indent: 0,
+            spans: vec![
+                Span::Value("run".into(), Loc { file: 0, line: 1 }, run_fn),
+                Span::Code("(); ".into()),
+                Span::Ref(0),
+                Span::Code(" ".into()),
+                Span::Ref(1),
+            ],
+            trailing: None,
+        };
+        let doc = Document {
+            title: "a".into(),
+            id: "crate.a".into(),
+            kill_summary: "none".into(),
+            sections: vec![Node::Code(Block {
+                lines: vec![line],
+                repeats: Vec::new(),
+            })],
+            refs: vec![
+                name("run", Some(run_fn), None),
+                name("LIMIT", None, Some(reach)),
+            ],
+            value_ids: BTreeMap::from([(run_fn, "fn.a.run".to_owned())]),
+            ..Document::default()
+        };
+        let page = |file: &str, values: BTreeMap<ValueRef, String>| Anchors {
+            file: file.into(),
+            ids: Vec::new(),
+            values,
+        };
+        let other = BTreeMap::from([(limit, "const.b.LIMIT".to_owned())]);
+        (
+            doc,
+            [page("a.html", BTreeMap::new()), page("b.html", other)],
+        )
+    }
+
+    #[test]
+    fn a_function_name_has_an_id_and_value_names_link_to_ids_in_either_crate() {
+        let (doc, run) = value_page();
+        let html = fragment(&doc, None, &run, stamp::PLACEHOLDER);
+        assert!(
+            html.contains(
+                "<span class=\"src\" id=\"fn.a.run\">run</span>(); \
+                 <a href=\"#fn.a.run\">run</a> \
+                 <a class=\"cross\" href=\"b.html#const.b.LIMIT\">LIMIT</a>"
+            ),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn with_source_links_on_the_id_sits_on_the_link_around_the_name() {
+        let (doc, run) = value_page();
+        let to = |loc: Loc| format!("src/lib.rs#L{}", loc.line);
+        let html = fragment(&doc, Some(&to), &run, stamp::PLACEHOLDER);
+        assert!(
+            html.contains("<a class=\"src\" href=\"src/lib.rs#L1\" id=\"fn.a.run\">run</a>"),
+            "{html}"
         );
     }
 }

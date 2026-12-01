@@ -4,58 +4,22 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+
+use tempfile::TempDir;
 
 use crate::support::{
-    copy_dir, fixtures, has_ext, locations, markdown, read_outputs, read_plain, read_run, root_of,
-    split_location, vibelight,
+    file_text, fixtures, goldens_of, has_ext, html_pages, lines, locations, markdown, names,
+    read_plain, read_run, root_of, split_location, vibelight_in, workspace_copy,
 };
 
 /// A copy of the garden workspace, with `config` as its `vibelight.toml`
 /// when it is not empty.
-pub(crate) fn garden(config: &str) -> (tempfile::TempDir, PathBuf) {
-    let tmp = tempfile::tempdir().expect("a temporary folder can be made");
-    let repo = tmp.path().join("repo");
-    copy_dir(&fixtures().join("workspaces").join("garden"), &repo);
-    if !config.is_empty() {
-        fs::write(repo.join("vibelight.toml"), config).expect("the config can be written");
-    }
-    (tmp, repo)
+pub(crate) fn garden(config: &str) -> (TempDir, PathBuf) {
+    workspace_copy("garden", config)
 }
 
 /// The config that outlines the garden's members into `.vibelight`.
 pub(crate) const MEMBERS: &str = "workspace = true\n";
-
-/// Runs the binary in `cwd` with `args`.
-pub(crate) fn vibelight_in(cwd: &Path, args: &[&str]) -> Output {
-    vibelight()
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .expect("the vibelight binary runs")
-}
-
-pub(crate) fn lines(bytes: &[u8]) -> Vec<String> {
-    String::from_utf8(bytes.to_vec())
-        .expect("the output is UTF-8")
-        .lines()
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The garden's goldens, by file name.
-pub(crate) fn goldens() -> Vec<(String, String)> {
-    read_outputs(
-        &fixtures()
-            .join("workspaces")
-            .join("garden")
-            .join("expected"),
-    )
-}
-
-pub(crate) fn names(files: &[(String, String)]) -> Vec<&str> {
-    files.iter().map(|(name, _)| name.as_str()).collect()
-}
 
 pub(crate) const NOTE: &str = "note: skipped testonly: it has only tests, examples, or benches";
 
@@ -89,7 +53,7 @@ fn with_no_arguments_the_config_runs_from_a_subfolder_into_its_own_folders() {
         ]
     );
     assert!(
-        read_plain(&out) == goldens(),
+        read_plain(&out) == goldens_of("garden"),
         "the run is the goldens plus links and the markdown's root"
     );
     let alpha_md = &files[1].1;
@@ -141,10 +105,7 @@ fn quiet_entries_drop_leads_count_them_in_each_header_and_note_an_unused_entry()
         [NOTE, "note: quiet entry papercut matches no lead"]
     );
     let files = read_plain(&repo.join("out"));
-    let header = |name: &str| {
-        let (_, text) = files.iter().find(|(n, _)| n == name).unwrap();
-        text.lines().nth(1).unwrap().to_owned()
-    };
+    let header = |name: &str| file_text(&files, name).lines().nth(1).unwrap();
     assert!(
         header("alpha.md").ends_with(",\"quieted\":5}"),
         "{}",
@@ -152,15 +113,15 @@ fn quiet_entries_drop_leads_count_them_in_each_header_and_note_an_unused_entry()
     );
     assert!(header("facade.md").ends_with(",\"quieted\":1}"));
     assert!(!header("beta.md").contains("quieted"));
-    let alpha = &files.iter().find(|(n, _)| n == "alpha.md").unwrap().1;
+    let alpha = file_text(&files, "alpha.md");
     assert!(!alpha.contains("\"id\":\"one-observed-trait-impl\""));
     assert!(!alpha.contains("\"subjects\":[\"Meter::gauge\"],\"evidence\":\"no hit"));
     assert!(alpha.contains("\"id\":\"no-observed-field-read\""));
-    let html = |files: &[(String, String)]| -> Vec<(String, String)> {
-        (files.iter().filter(|(n, _)| has_ext(n, "html")).cloned()).collect()
-    };
-    let plain: Vec<(String, String)> = goldens();
-    assert!(html(&files) == html(&plain), "the HTML ignores both keys");
+    let plain = goldens_of("garden");
+    assert!(
+        html_pages(&files) == html_pages(&plain),
+        "the HTML ignores both keys"
+    );
 }
 
 #[test]

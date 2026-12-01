@@ -4,10 +4,9 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use crate::html::layout::{Block, Span};
+use crate::html::layout::{Block, Span, lines_text};
 use crate::model::{
-    BodyOwner, Crate, DeclId, MemberKind, ModId, Seg, Shape, Text, VariantFields, item_texts,
-    path_order,
+    BodyOwner, Crate, DeclId, MemberKind, ModId, Shape, Text, VariantFields, item_texts, path_order,
 };
 use crate::order_graph::{Graph, first_by_path, place, reach, strongly_connected};
 
@@ -36,14 +35,7 @@ pub(crate) fn path_cmp(krate: &Crate, texts: &[String], a: DeclId, b: DeclId) ->
 pub(crate) fn block_texts(krate: &Crate, blocks: &[Block]) -> Vec<String> {
     blocks
         .iter()
-        .map(|block| {
-            block
-                .lines
-                .iter()
-                .map(|line| crate::html::layout::line_text(line, &krate.refs))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
+        .map(|block| lines_text(&block.lines, &krate.refs))
         .collect()
 }
 
@@ -114,7 +106,11 @@ fn declared_mentions(krate: &Crate, d: DeclId) -> Vec<DeclId> {
         .iter()
         .filter_map(|m| match &m.kind {
             MemberKind::Field(ty) => Some(ty),
-            _ => None,
+            MemberKind::Type(_)
+            | MemberKind::Const { .. }
+            | MemberKind::Fn(_)
+            | MemberKind::Mark(_)
+            | MemberKind::Unsupported(_) => None,
         })
         .collect();
     match &decl.shape {
@@ -218,11 +214,13 @@ fn block_mentions(krate: &Crate, blocks: &[Block]) -> Vec<Vec<DeclId>> {
                 .lines
                 .iter()
                 .flat_map(|line| &line.spans)
-                .filter_map(|span| match span {
-                    Span::Ref(id) => krate.refs[*id]
+                .filter_map(|span| {
+                    let Span::Ref(id) = span else {
+                        return None;
+                    };
+                    krate.refs[*id]
                         .decl()
-                        .filter(|&t| t != own && !krate.refs[*id].comment),
-                    _ => None,
+                        .filter(|&t| t != own && !krate.refs[*id].comment)
                 })
                 .collect()
         })
@@ -239,12 +237,10 @@ fn module_mentions(krate: &Crate) -> Vec<Vec<ModId>> {
     for (m, module) in krate.modules.iter().enumerate() {
         for item in &module.items {
             for text in item_texts(&item.kind) {
-                for seg in &text.0 {
-                    if let Seg::Ref(id) = seg {
-                        if let Some(t) = krate.refs[*id].decl() {
-                            if !out[t].contains(&m) {
-                                out[t].push(m);
-                            }
+                for id in text.refs() {
+                    if let Some(t) = krate.refs[id].decl() {
+                        if !out[t].contains(&m) {
+                            out[t].push(m);
                         }
                     }
                 }

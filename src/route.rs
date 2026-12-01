@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use crate::macros;
 use crate::model::{
-    Base, Crate, DeclId, DeclKind, Holder, MacroKind, Res, Seg, Shape, Special, SpecialKind, Text,
-    TypeRef,
+    Base, Crate, DeclId, DeclKind, Holder, MacroKind, MacroUse, Res, Seg, Shape, Special,
+    SpecialKind, Text, TypeRef,
 };
 use crate::prelude::{is_standard, item_path};
 use crate::typerefs::strip_raw;
@@ -69,12 +69,14 @@ pub(crate) fn finish(krate: &mut Crate) {
         .decls
         .iter()
         .filter(|d| !matches!(d.kind, DeclKind::Trait | DeclKind::TraitAlias))
-        .map(|d| strip_raw(&d.name))
+        .map(|d| strip_raw(&d.name).to_owned())
         .collect();
     for decl in &mut krate.decls {
         let bases = match &mut decl.shape {
             Shape::Trait { supertraits, .. } => supertraits,
-            _ => &mut decl.bases,
+            Shape::Named | Shape::Tuple(_) | Shape::Unit | Shape::Enum(_) | Shape::Alias(_) => {
+                &mut decl.bases
+            }
         };
         spell(&mut krate.refs, &paths, &names, bases);
     }
@@ -110,7 +112,7 @@ fn route_derives(krate: &mut Crate, id: DeclId) {
                 notes: Vec::new(),
                 loc: decl.loc,
             }),
-            Some(_) => kept.push(name.clone()),
+            Some(SpecialKind::From | SpecialKind::Drop) => kept.push(name.clone()),
             None => {
                 let reference = &mut krate.refs[r];
                 reference.res = Some(Res::Outside(full));
@@ -126,8 +128,7 @@ fn route_derives(krate: &mut Crate, id: DeclId) {
     decl.derives = kept;
     let text = macros::mark_text(macros::DERIVE, &decl.derives);
     let gone = decl.derives.is_empty();
-    let this =
-        |m: &crate::model::MacroUse| m.kind == MacroKind::Derive && m.holder == Holder::Decl(id);
+    let this = |m: &MacroUse| m.kind == MacroKind::Derive && m.holder == Holder::Decl(id);
     if gone {
         krate.macros.retain(|m| !this(m));
     } else {
@@ -158,14 +159,13 @@ fn spell(refs: &mut Vec<TypeRef>, paths: &[String], names: &BTreeSet<String>, ba
         else {
             continue;
         };
-        let reference = refs[id].clone();
-        match &reference.res {
+        match &refs[id].res {
             Some(Res::Decl(target)) => {
+                let target = *target;
                 base.long = true;
-                refs.push(TypeRef {
-                    text: paths[*target].clone(),
-                    ..reference
-                });
+                let mut pushed = refs[id].clone();
+                pushed.text.clone_from(&paths[target]);
+                refs.push(pushed);
                 base.text.0[at] = Seg::Ref(refs.len() - 1);
             }
             Some(Res::Outside(path)) if is_standard(path) => {
@@ -181,11 +181,10 @@ fn spell(refs: &mut Vec<TypeRef>, paths: &[String], names: &BTreeSet<String>, ba
             Some(Res::Outside(path)) => {
                 base.long = true;
                 let text = path.join("::");
-                base.text.0[at] = if reference.foreign.is_some() {
-                    refs.push(TypeRef {
-                        text,
-                        ..reference.clone()
-                    });
+                base.text.0[at] = if refs[id].foreign.is_some() {
+                    let mut pushed = refs[id].clone();
+                    pushed.text = text;
+                    refs.push(pushed);
                     Seg::Ref(refs.len() - 1)
                 } else {
                     Seg::Plain(text)

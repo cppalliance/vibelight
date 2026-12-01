@@ -9,26 +9,23 @@
 
 mod body;
 mod census;
-mod check;
 mod comments;
 mod containers;
+mod doc_text;
 mod docs;
 mod items;
 mod names;
-mod quiet;
 mod shapes;
 mod types;
-mod types_shape;
 pub(super) mod words;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::analysis::AnalysisRun;
-use crate::analysis::items::{ItemId, ItemRef, impl_home};
+use crate::analysis::{AnalysisRun, ItemId, ItemRef};
+use crate::glob;
+use crate::md::leads::items::Catalog;
 use crate::model::{FileId, Loc, ModId, path_order};
-
-pub(crate) use crate::md::leads::check::validate;
 
 /// How a lead's evidence was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,7 +40,7 @@ pub(crate) enum Mode {
 }
 
 /// The blind spots a lead may name, sorted.
-pub(crate) const LIMITS: [&str; 7] = [
+const LIMITS: [&str; 7] = [
     "cfg-selection",
     "dynamic-dispatch",
     "external-consumers",
@@ -54,7 +51,7 @@ pub(crate) const LIMITS: [&str; 7] = [
 ];
 
 /// The most leads of one id in one module that print one by one.
-pub(crate) const SUMMARY_ABOVE: usize = 5;
+const SUMMARY_ABOVE: usize = 5;
 
 /// One thing a lead names: an item of the run, or a part of one such as a
 /// parameter or a variant's field, by its path below its crate's root.
@@ -194,13 +191,13 @@ impl Lead {
     /// and names the targets it prints in.
     fn settle(&mut self, run: &AnalysisRun<'_>) {
         let mut expanded = BTreeSet::new();
-        let mut vias = BTreeSet::new();
+        let mut vias: BTreeSet<&str> = BTreeSet::new();
         let mut real = false;
         for loc in &mut self.locs {
             match &run.krates[loc.target].files[loc.file].origin {
                 Some(origin) => {
                     expanded.insert((loc.target, loc.file));
-                    vias.insert(origin.via.clone());
+                    vias.insert(origin.via.as_str());
                     loc.file = origin.loc.file;
                     loc.line = origin.loc.line;
                 }
@@ -212,7 +209,7 @@ impl Lead {
         }
         for via in vias {
             self.evidence += "; written by `";
-            self.evidence += &via;
+            self.evidence += via;
             self.evidence.push('`');
         }
         self.subjects.sort_by(|a, b| subject_order(run, a, b));
@@ -237,7 +234,7 @@ pub(crate) fn module_of(run: &AnalysisRun<'_>, item: ItemId) -> ModId {
         ItemRef::Module(m) => krate.parent_module(m).unwrap_or(m),
         ItemRef::Decl(d) | ItemRef::Own(d, _) | ItemRef::Variant(d, _) => krate.decls[d].module,
         ItemRef::Value(at) => at.module,
-        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => impl_home(run, item.target, i),
+        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => run.impl_home(item.target, i),
     }
 }
 
@@ -246,7 +243,7 @@ pub(crate) fn module_of(run: &AnalysisRun<'_>, item: ItemId) -> ModId {
 struct Group {
     ids: &'static [&'static str],
     absent: &'static [&'static str],
-    find: fn(&AnalysisRun<'_>, &mut Vec<Lead>),
+    find: for<'a> fn(&AnalysisRun<'a>, &Catalog<'a>, &mut Vec<Lead>),
 }
 
 const GROUPS: [Group; 7] = [
@@ -288,13 +285,13 @@ const GROUPS: [Group; 7] = [
 ];
 
 /// Returns every registered lead id, group by group, in glossary order.
-pub(crate) fn ids() -> impl Iterator<Item = &'static str> {
+fn ids() -> impl Iterator<Item = &'static str> {
     GROUPS.iter().flat_map(|group| group.ids.iter().copied())
 }
 
 /// Tells whether the leads of an id rest on absence, so that each names
 /// its limits.
-pub(crate) fn rests_on_absence(id: &str) -> bool {
+fn rests_on_absence(id: &str) -> bool {
     GROUPS.iter().any(|group| group.absent.contains(&id))
 }
 
@@ -315,16 +312,17 @@ pub(crate) struct Found {
 /// [`SUMMARY_ABOVE`] leads of one id in one module summarized, in lead
 /// order.
 pub(crate) fn find(run: &AnalysisRun<'_>, quiet: &[String]) -> Found {
+    let catalog = Catalog::new(run);
     let mut found = Vec::new();
     for group in &GROUPS {
-        (group.find)(run, &mut found);
+        (group.find)(run, &catalog, &mut found);
     }
     for lead in &mut found {
         lead.settle(run);
     }
     found.retain(|lead| lead.expansion.is_none() || !TWINS.contains(&lead.id));
     fold(&mut found);
-    let (quieted, notes) = quiet::apply(&mut found, quiet, run.krates.len());
+    let (quieted, notes) = apply_quiet(&mut found, quiet, run.krates.len());
     let mut leads = summarize(run, found);
     leads.sort_by(|a, b| lead_order(run, a, b));
     Found {
@@ -334,21 +332,99 @@ pub(crate) fn find(run: &AnalysisRun<'_>, quiet: &[String]) -> Found {
     }
 }
 
+/// One `quiet` entry, read: a lead id, or a lead id, `:`, and a glob
+/// matching a subject's path below its crate's root.
+struct QuietEntry<'q> {
+    text: &'q str,
+    id: &'q str,
+    /// The glob with `/` between its segments, as [`glob::matches`] reads
+    /// it.
+    glob: Option<String>,
+}
+
+impl QuietEntry<'_> {
+    fn matches(&self, lead: &Lead) -> bool {
+        lead.id == self.id
+            && self.glob.as_ref().is_none_or(|glob| {
+                (lead.subjects.iter()).any(|s| glob::matches(glob, &s.path.join("/")))
+            })
+    }
+}
+
+/// Drops from `leads` each lead that an entry of `quiet` names. Returns,
+/// for each of the run's `targets`, how many dropped leads its outline
+/// would print, and a note for each entry that drops no lead, in the order
+/// the entries are given.
+fn apply_quiet(
+    leads: &mut Vec<Lead>,
+    quiet: &[String],
+    targets: usize,
+) -> (Vec<usize>, Vec<String>) {
+    let entries: Vec<QuietEntry<'_>> = (quiet.iter())
+        .map(|text| match text.split_once(':') {
+            Some((id, glob)) => QuietEntry {
+                text,
+                id: id.trim(),
+                glob: Some(glob.trim().replace("::", "/")),
+            },
+            None => QuietEntry {
+                text,
+                id: text.trim(),
+                glob: None,
+            },
+        })
+        .collect();
+    let mut used = vec![false; entries.len()];
+    let mut counts = vec![0; targets];
+    leads.retain(|lead| {
+        let mut dropped = false;
+        for (entry, used) in entries.iter().zip(&mut used) {
+            if entry.matches(lead) {
+                *used = true;
+                dropped = true;
+            }
+        }
+        if dropped {
+            for &t in &lead.target_files {
+                if let Some(count) = counts.get_mut(t) {
+                    *count += 1;
+                }
+            }
+        }
+        !dropped
+    });
+    let notes = (entries.iter().zip(&used))
+        .filter(|&(_, &used)| !used)
+        .map(|(entry, _)| format!("quiet entry {} matches no lead", entry.text))
+        .collect();
+    (counts, notes)
+}
+
 /// Drops each `repeated-literal` lead whose every subject is a subject of
 /// one `spelling-table` lead: the literals that a spelling table's
 /// functions share are its spellings, which that lead already names.
 fn fold(found: &mut Vec<Lead>) {
-    let tables: Vec<Vec<Subject>> = (found.iter())
-        .filter(|lead| lead.id == "spelling-table")
-        .map(|lead| lead.subjects.clone())
-        .collect();
-    let spelled = |lead: &Lead| {
-        tables.iter().any(|table| {
-            (lead.subjects.iter())
-                .all(|s| (table.iter()).any(|t| (t.target, &t.path) == (s.target, &s.path)))
+    let drop: Vec<bool> = found
+        .iter()
+        .map(|lead| {
+            lead.id == "repeated-literal"
+                && found.iter().any(|table| {
+                    table.id == "spelling-table"
+                        && lead.subjects.iter().all(|s| {
+                            table
+                                .subjects
+                                .iter()
+                                .any(|t| (t.target, &t.path) == (s.target, &s.path))
+                        })
+                })
         })
-    };
-    found.retain(|lead| lead.id != "repeated-literal" || !spelled(lead));
+        .collect();
+    let mut i = 0;
+    found.retain(|_| {
+        let keep = !drop[i];
+        i += 1;
+        keep
+    });
 }
 
 /// Collapses each set of more than [`SUMMARY_ABOVE`] leads that share an id
@@ -369,24 +445,27 @@ fn summarize(run: &AnalysisRun<'_>, leads: Vec<Lead>) -> Vec<Lead> {
             continue;
         }
         group.sort_by(|a, b| lead_order(run, a, b));
+        let count = group.len();
         let mut summary = Lead::new(id, Mode::Resolved, String::new());
-        let mut seen = BTreeSet::new();
-        let mut evidence = Vec::new();
-        for lead in &group {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for lead in group {
             summary.mode = summary.mode.max(lead.mode);
-            if seen.insert(lead.evidence.as_str()) {
-                evidence.push(lead.evidence.as_str());
+            if !seen.contains(&lead.evidence) {
+                if !summary.evidence.is_empty() {
+                    summary.evidence.push_str("; ");
+                }
+                summary.evidence.push_str(&lead.evidence);
+                seen.insert(lead.evidence);
             }
-            summary.subjects.extend(lead.subjects.iter().cloned());
-            summary.locs.extend(lead.locs.iter().copied());
-            summary.limits.extend(lead.limits.iter().copied());
+            summary.subjects.extend(lead.subjects);
+            summary.locs.extend(lead.locs);
+            summary.limits.extend(lead.limits);
         }
-        summary.evidence = evidence.join("; ");
         summary.settle(run);
         summary.summary = Some(Summary {
             target,
             module,
-            count: group.len(),
+            count,
         });
         out.push(summary);
     }
@@ -394,7 +473,7 @@ fn summarize(run: &AnalysisRun<'_>, leads: Vec<Lead>) -> Vec<Lead> {
 }
 
 /// Orders subjects by package, target, and path.
-pub(crate) fn subject_order(run: &AnalysisRun<'_>, a: &Subject, b: &Subject) -> Ordering {
+fn subject_order(run: &AnalysisRun<'_>, a: &Subject, b: &Subject) -> Ordering {
     let package = |s: &Subject| run.targets[s.target].package;
     (package(a).cmp(&package(b)))
         .then(a.target.cmp(&b.target))
@@ -403,7 +482,7 @@ pub(crate) fn subject_order(run: &AnalysisRun<'_>, a: &Subject, b: &Subject) -> 
 
 /// Orders leads by id in registry order, then by subjects, evidence, and
 /// locations; a summary follows the lead with the same lists.
-pub(crate) fn lead_order(run: &AnalysisRun<'_>, a: &Lead, b: &Lead) -> Ordering {
+fn lead_order(run: &AnalysisRun<'_>, a: &Lead, b: &Lead) -> Ordering {
     let rank = |id: &str| ids().position(|known| known == id).unwrap_or(usize::MAX);
     let subjects = || {
         for (x, y) in a.subjects.iter().zip(&b.subjects) {
@@ -419,6 +498,105 @@ pub(crate) fn lead_order(run: &AnalysisRun<'_>, a: &Lead, b: &Lead) -> Ordering 
         .then_with(|| a.evidence.cmp(&b.evidence))
         .then_with(|| a.locs.cmp(&b.locs))
         .then_with(|| a.summary.is_some().cmp(&b.summary.is_some()))
+}
+
+/// Checks the leads of a run against the run.
+///
+/// # Errors
+/// Returns a message that names the first invariant that fails.
+pub(crate) fn validate(leads: &[Lead], run: &AnalysisRun<'_>) -> Result<(), String> {
+    let registry: Vec<&str> = ids().collect();
+    let unique: BTreeSet<&str> = registry.iter().copied().collect();
+    let kebab = |id: &str| {
+        !id.is_empty()
+            && !id.starts_with('-')
+            && !id.ends_with('-')
+            && !id.contains("--")
+            && id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+    };
+    if unique.len() != registry.len() || !registry.iter().all(|id| kebab(id)) {
+        return Err("the registry repeats an id or holds one that is not kebab-case".to_owned());
+    }
+    let mut homes: BTreeMap<(&str, usize, ModId), (usize, bool)> = BTreeMap::new();
+    for (n, lead) in leads.iter().enumerate() {
+        check_lead(lead, run).map_err(|why| format!("a {} lead {why}", lead.id))?;
+        let previous = n.checked_sub(1).and_then(|p| leads.get(p));
+        if previous.is_some_and(|p| lead_order(run, p, lead) != Ordering::Less) {
+            return Err(format!("the leads are not in order at a {} lead", lead.id));
+        }
+        if let Some((t, m)) = lead.home() {
+            let home = homes.entry((lead.id, t, m)).or_default();
+            home.0 += 1;
+            home.1 |= lead.summary.is_some();
+        }
+    }
+    for ((id, ..), (count, summarized)) in homes {
+        if (summarized && count > 1) || (!summarized && count > SUMMARY_ABOVE) {
+            return Err(format!("the {id} leads of one module are not summarized"));
+        }
+    }
+    Ok(())
+}
+
+/// Checks one lead's fields.
+fn check_lead(lead: &Lead, run: &AnalysisRun<'_>) -> Result<(), String> {
+    if !ids().any(|id| id == lead.id) {
+        return Err("has an id the registry does not hold".to_owned());
+    }
+    let absent = rests_on_absence(lead.id);
+    let moded = match lead.mode {
+        Mode::Resolved | Mode::Lexical => true,
+        Mode::DirectSyntax => !absent,
+    };
+    if !moded || (absent && lead.limits.is_empty()) {
+        return Err("rests on absence without observed evidence or limits".to_owned());
+    }
+    let one_line = !lead.evidence.trim().is_empty() && !lead.evidence.contains('\n');
+    if lead.subjects.is_empty() || !one_line {
+        return Err("has no subject or no evidence on one line".to_owned());
+    }
+    for subject in &lead.subjects {
+        let placed = run
+            .krates
+            .get(subject.target)
+            .is_some_and(|krate| subject.module < krate.modules.len());
+        if !placed || subject.path.is_empty() || subject.path.iter().any(String::is_empty) {
+            return Err(format!("names {} out of place", subject.path.join("::")));
+        }
+    }
+    let ordered = (lead.subjects.windows(2)).all(|w| subject_order(run, &w[0], &w[1]).is_lt());
+    if !ordered || !lead.locs.windows(2).all(|w| w[0] < w[1]) {
+        return Err("has subjects or locations out of order".to_owned());
+    }
+    for loc in &lead.locs {
+        let file = run
+            .krates
+            .get(loc.target)
+            .and_then(|krate| krate.files.get(loc.file));
+        if !file.is_some_and(|f| loc.line >= 1 && loc.line <= f.line_of(f.text.len())) {
+            return Err(format!(
+                "has a location out of its file at line {}",
+                loc.line
+            ));
+        }
+    }
+    let known = lead.limits.iter().all(|limit| LIMITS.contains(limit));
+    if !known || !lead.limits.windows(2).all(|w| w[0] < w[1]) {
+        return Err("names a limit that is unknown or out of order".to_owned());
+    }
+    let targets: BTreeSet<usize> = (lead.subjects.iter().map(|s| s.target))
+        .chain(lead.locs.iter().map(|l| l.target))
+        .collect();
+    if !lead.target_files.iter().copied().eq(targets) {
+        return Err("prints in other targets than its subjects and locations".to_owned());
+    }
+    if let Some(summary) = &lead.summary {
+        let home = lead.home() == Some((summary.target, summary.module));
+        if !home || summary.count <= SUMMARY_ABOVE {
+            return Err(format!("summarizes {} leads out of place", summary.count));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

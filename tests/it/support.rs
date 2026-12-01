@@ -1,11 +1,14 @@
 //! Shared helpers: running the binary, copying fixtures, and reading outputs.
 
+use std::env;
 use std::fs;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::str;
 
 use serde_json::Value;
+use tempfile::TempDir;
 
 /// The folder holding every fixture.
 pub(crate) fn fixtures() -> PathBuf {
@@ -63,8 +66,80 @@ pub(crate) const EPOCH: &str = "1767225600";
 pub(crate) fn vibelight() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vibelight"));
     command.env("SOURCE_DATE_EPOCH", EPOCH);
-    command.current_dir(std::env::temp_dir());
+    command.current_dir(env::temp_dir());
     command
+}
+
+/// Runs the binary in `cwd` with `args`.
+pub(crate) fn vibelight_in(cwd: &Path, args: &[&str]) -> Output {
+    vibelight()
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("the vibelight binary runs")
+}
+
+/// Splits UTF-8 command output into owned lines.
+pub(crate) fn lines(bytes: &[u8]) -> Vec<String> {
+    str::from_utf8(bytes)
+        .expect("the output is UTF-8")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Returns the file names of an output list, in order.
+pub(crate) fn names(files: &[(String, String)]) -> Vec<&str> {
+    files.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+/// Returns the HTML pages among a run's files.
+pub(crate) fn html_pages(files: &[(String, String)]) -> Vec<(&str, &str)> {
+    files
+        .iter()
+        .filter(|(name, _)| has_ext(name, "html"))
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect()
+}
+
+/// Returns the text of one file in a run's outputs.
+pub(crate) fn file_text<'a>(files: &'a [(String, String)], name: &str) -> &'a str {
+    &files
+        .iter()
+        .find(|(file, _)| file == name)
+        .unwrap_or_else(|| panic!("{name} is written"))
+        .1
+}
+
+/// Copies a workspace fixture into a temporary folder, writing `config` as
+/// `vibelight.toml` when non-empty.
+pub(crate) fn workspace_copy(name: &str, config: &str) -> (TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().expect("a temporary folder can be made");
+    let repo = tmp.path().join(name);
+    copy_dir(&fixtures().join("workspaces").join(name), &repo);
+    if !config.is_empty() {
+        fs::write(repo.join("vibelight.toml"), config).expect("the config can be written");
+    }
+    (tmp, repo)
+}
+
+/// Reads the golden files of a workspace fixture.
+pub(crate) fn goldens_of(name: &str) -> Vec<(String, String)> {
+    read_outputs(&fixtures().join("workspaces").join(name).join("expected"))
+}
+
+/// Writes a package manifest and source files under `dir`.
+pub(crate) fn write_crate(dir: &Path, name: &str, extra: &str, files: &[(&str, &str)]) {
+    fs::create_dir_all(dir).expect("a crate folder can be made");
+    let manifest = format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n{extra}");
+    fs::write(dir.join("Cargo.toml"), manifest).expect("a manifest can be written");
+    for (rel, text) in files {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("a source folder can be made");
+        }
+        fs::write(path, text).expect("a source can be written");
+    }
 }
 
 /// Runs the binary on `input`, writing into `out`.
@@ -97,12 +172,6 @@ pub(crate) fn outputs_with_streams(
         "vibelight failed: {}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let lines = |bytes: &[u8]| -> Vec<String> {
-        String::from_utf8_lossy(bytes)
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    };
     (
         read_plain(&out),
         lines(&result.stdout),
@@ -471,6 +540,49 @@ pub(crate) fn split_location(loc: &str) -> (Option<&str>, &str) {
     (parts.next(), file)
 }
 
+const NORMALIZE_CASES: &[(&str, &str)] = &[
+    (
+        "{\"k\":\"fn\",\"path\":\"f\",\"sig\":\"fn f()\",\"loc\":\"src/lib.rs:12\"}",
+        "{\"k\":\"fn\",\"path\":\"f\",\"sig\":\"fn f()\",\"loc\":\"src/lib.rs:0\"}",
+    ),
+    (
+        "{\"k\":\"lead\",\"id\":\"x\",\"subjects\":[\"a\"],\"evidence\":\"at x.rs:3\",\"locs\":[\"src/lib.rs:3\",\"alpha:src/lib.rs:40\"]}",
+        "{\"k\":\"lead\",\"id\":\"x\",\"subjects\":[\"a\"],\"evidence\":\"at x.rs:3\",\"locs\":[\"src/lib.rs:0\",\"alpha:src/lib.rs:0\"]}",
+    ),
+    (
+        "{\"k\":\"fn\",\"comments\":[{\"text\":\"// see \\\"line\\\":5 and x.rs:6\",\"line\":9}]}",
+        "{\"k\":\"fn\",\"comments\":[{\"text\":\"// see \\\"line\\\":5 and x.rs:6\",\"line\":0}]}",
+    ),
+    (
+        "{\"k\":\"spelling\",\"path\":\"p\",\"spellings\":[{\"text\":\"a:1\",\"count\":1,\"locs\":[\"src/a.rs:4\"]}]}",
+        "{\"k\":\"spelling\",\"path\":\"p\",\"spellings\":[{\"text\":\"a:1\",\"count\":1,\"locs\":[\"src/a.rs:0\"]}]}",
+    ),
+    (
+        "{\"k\":\"more\",\"path\":\"p\",\"field\":\"spellings.0.locs\",\"part\":2,\"items\":[\"src/a.rs:5\",\"b:src/b.rs:16\"]}",
+        "{\"k\":\"more\",\"path\":\"p\",\"field\":\"spellings.0.locs\",\"part\":2,\"items\":[\"src/a.rs:0\",\"b:src/b.rs:0\"]}",
+    ),
+    (
+        "{\"k\":\"more\",\"path\":\"f\",\"field\":\"comments\",\"part\":2,\"items\":[{\"text\":\"// a:1\",\"line\":12}]}",
+        "{\"k\":\"more\",\"path\":\"f\",\"field\":\"comments\",\"part\":2,\"items\":[{\"text\":\"// a:1\",\"line\":0}]}",
+    ),
+    (
+        "{\"k\":\"more\",\"path\":\"a\",\"id\":\"x\",\"field\":\"subjects\",\"part\":2,\"items\":[\"b:7\"]}",
+        "{\"k\":\"more\",\"path\":\"a\",\"id\":\"x\",\"field\":\"subjects\",\"part\":2,\"items\":[\"b:7\"]}",
+    ),
+    (
+        "{\"k\":\"more\",\"path\":\"a\",\"field\":\"text\",\"part\":3,\"text\":\"see src/lib.rs:5\"}",
+        "{\"k\":\"more\",\"path\":\"a\",\"field\":\"text\",\"part\":3,\"text\":\"see src/lib.rs:5\"}",
+    ),
+    (
+        "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"a \\\"loc\\\":\\\"x:5\\\", \\\"root\\\":\\\"y\\\" b\"}",
+        "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"a \\\"loc\\\":\\\"x:5\\\", \\\"root\\\":\\\"y\\\" b\"}",
+    ),
+    (
+        "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"ü ✓\"}",
+        "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"ü ✓\"}",
+    ),
+];
+
 #[test]
 fn normalizing_drops_the_root_and_zeroes_lines_in_every_structural_place() {
     let stamp = "*Updated 2026-01-01T00:00:00Z*\n";
@@ -480,51 +592,9 @@ fn normalizing_drops_the_root_and_zeroes_lines_in_every_structural_place() {
         normalize_outline(&format!("{stamp}{rooted}")),
         format!("{stamp}{header}")
     );
-    let cases = [
-        (
-            "{\"k\":\"fn\",\"path\":\"f\",\"sig\":\"fn f()\",\"loc\":\"src/lib.rs:12\"}",
-            "{\"k\":\"fn\",\"path\":\"f\",\"sig\":\"fn f()\",\"loc\":\"src/lib.rs:0\"}",
-        ),
-        (
-            "{\"k\":\"lead\",\"id\":\"x\",\"subjects\":[\"a\"],\"evidence\":\"at x.rs:3\",\"locs\":[\"src/lib.rs:3\",\"alpha:src/lib.rs:40\"]}",
-            "{\"k\":\"lead\",\"id\":\"x\",\"subjects\":[\"a\"],\"evidence\":\"at x.rs:3\",\"locs\":[\"src/lib.rs:0\",\"alpha:src/lib.rs:0\"]}",
-        ),
-        (
-            "{\"k\":\"fn\",\"comments\":[{\"text\":\"// see \\\"line\\\":5 and x.rs:6\",\"line\":9}]}",
-            "{\"k\":\"fn\",\"comments\":[{\"text\":\"// see \\\"line\\\":5 and x.rs:6\",\"line\":0}]}",
-        ),
-        (
-            "{\"k\":\"spelling\",\"path\":\"p\",\"spellings\":[{\"text\":\"a:1\",\"count\":1,\"locs\":[\"src/a.rs:4\"]}]}",
-            "{\"k\":\"spelling\",\"path\":\"p\",\"spellings\":[{\"text\":\"a:1\",\"count\":1,\"locs\":[\"src/a.rs:0\"]}]}",
-        ),
-        (
-            "{\"k\":\"more\",\"path\":\"p\",\"field\":\"spellings.0.locs\",\"part\":2,\"items\":[\"src/a.rs:5\",\"b:src/b.rs:16\"]}",
-            "{\"k\":\"more\",\"path\":\"p\",\"field\":\"spellings.0.locs\",\"part\":2,\"items\":[\"src/a.rs:0\",\"b:src/b.rs:0\"]}",
-        ),
-        (
-            "{\"k\":\"more\",\"path\":\"f\",\"field\":\"comments\",\"part\":2,\"items\":[{\"text\":\"// a:1\",\"line\":12}]}",
-            "{\"k\":\"more\",\"path\":\"f\",\"field\":\"comments\",\"part\":2,\"items\":[{\"text\":\"// a:1\",\"line\":0}]}",
-        ),
-        (
-            "{\"k\":\"more\",\"path\":\"a\",\"id\":\"x\",\"field\":\"subjects\",\"part\":2,\"items\":[\"b:7\"]}",
-            "{\"k\":\"more\",\"path\":\"a\",\"id\":\"x\",\"field\":\"subjects\",\"part\":2,\"items\":[\"b:7\"]}",
-        ),
-        (
-            "{\"k\":\"more\",\"path\":\"a\",\"field\":\"text\",\"part\":3,\"text\":\"see src/lib.rs:5\"}",
-            "{\"k\":\"more\",\"path\":\"a\",\"field\":\"text\",\"part\":3,\"text\":\"see src/lib.rs:5\"}",
-        ),
-        (
-            "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"a \\\"loc\\\":\\\"x:5\\\", \\\"root\\\":\\\"y\\\" b\"}",
-            "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"a \\\"loc\\\":\\\"x:5\\\", \\\"root\\\":\\\"y\\\" b\"}",
-        ),
-        (
-            "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"ü ✓\"}",
-            "{\"k\":\"doc\",\"path\":\"a\",\"text\":\"ü ✓\"}",
-        ),
-    ];
-    for (record, want) in cases {
+    for &(record, want) in NORMALIZE_CASES {
         let got = normalize_outline(&format!("{stamp}{header}{record}\n"));
-        assert_eq!(got, format!("{stamp}{header}{want}\n"));
+        assert_eq!(got, format!("{stamp}{header}{want}\n"), "{record}");
     }
     assert_eq!(normalize_outline(stamp), stamp, "the stamp line stays");
 }

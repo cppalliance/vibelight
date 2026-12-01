@@ -1,14 +1,16 @@
 //! Reads ordinary comments from the gaps between nodes and builds notes.
 
 use std::fs;
+use std::iter;
+use std::mem;
 use std::ops::Range;
 use std::path::Path;
 
-use syn::{Attribute, Expr, Meta};
+use syn::{Attribute, Expr, LitStr, Meta};
 
 use crate::attrs::string_value;
 use crate::flatten::{Piece, flatten};
-use crate::model::{ModId, Note, Text, TypeRef, Warning};
+use crate::model::{ModId, Note, Seg, Text, TypeRef, Warning};
 use crate::source::{Comment, SourceFile, scan};
 use crate::typerefs::{range_of, strip_raw};
 
@@ -74,7 +76,7 @@ pub(crate) fn place_comments(
     let gap_ends = children
         .iter()
         .map(|c| c.start)
-        .chain(std::iter::once(scope.end));
+        .chain(iter::once(scope.end));
     for (k, gap_end) in gap_ends.enumerate() {
         let mut rest = Vec::new();
         for comment in pool.take(previous..gap_end.max(previous)) {
@@ -141,7 +143,7 @@ impl NoteCx<'_> {
                 Event::Doc(lines) => doc.extend(lines),
                 Event::Plain(lines) => {
                     if !doc.is_empty() {
-                        let note = self.doc_note(&std::mem::take(&mut doc));
+                        let note = self.doc_note(&mem::take(&mut doc));
                         notes.extend(note);
                     }
                     if let Some(Note::Plain(previous)) = notes.last_mut() {
@@ -193,7 +195,7 @@ impl NoteCx<'_> {
                         let segments = path
                             .trim_start_matches("::")
                             .split("::")
-                            .map(strip_raw)
+                            .map(|s| strip_raw(s).to_owned())
                             .collect();
                         let id = self.refs.len();
                         self.refs.push(TypeRef {
@@ -212,7 +214,7 @@ impl NoteCx<'_> {
                     }
                 }
             }
-            if let Some(crate::model::Seg::Plain(last)) = text.0.last_mut() {
+            if let Some(Seg::Plain(last)) = text.0.last_mut() {
                 let trimmed = last.trim_end().len();
                 last.truncate(trimmed);
                 if last.is_empty() {
@@ -261,7 +263,7 @@ pub(crate) fn doc_text(attr: &Attribute, file: &SourceFile, crate_dir: &Path) ->
     if !call.mac.path.is_ident("include_str") {
         return None;
     }
-    let literal: syn::LitStr = call.mac.parse_body().ok()?;
+    let literal: LitStr = call.mac.parse_body().ok()?;
     let dir = file.rel.rfind('/').map_or("", |i| &file.rel[..i]);
     let path = crate_dir.join(dir).join(literal.value());
     Some(match fs::read_to_string(&path) {

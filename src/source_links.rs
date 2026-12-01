@@ -305,52 +305,96 @@ mod tests {
     /// The crate-relative file most tests link to.
     const REL: &str = "src/prompt.rs";
 
+    const LAYOUT_CASES: &[(&str, &str, &str)] = &[
+        ("w/mycrate/out", "../src/prompt.rs#L136", ".."),
+        ("w/docs", "../mycrate/src/prompt.rs#L136", "../mycrate"),
+        ("w/mycrate", "src/prompt.rs#L136", "."),
+        ("w", "mycrate/src/prompt.rs#L136", "mycrate"),
+    ];
+
+    type TargetCase = (
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<u32>,
+        &'static str,
+    );
+
+    const UNIX_TARGET_CASES: &[TargetCase] = &[
+        ("w/mycrate", "w/mycrate/out", REL, None, "../src/prompt.rs"),
+        (
+            "w/mycrate",
+            "w/mycrate/out",
+            "./src/../src//x.rs",
+            Some(1),
+            "../src/x.rs#L1",
+        ),
+        (
+            "w/mycrate",
+            "w/mycrate/out",
+            "src/../../shared/x.rs",
+            None,
+            "../../shared/x.rs",
+        ),
+        (
+            "W/mycrate",
+            "w/out",
+            REL,
+            Some(1),
+            "../../W/mycrate/src/prompt.rs#L1",
+        ),
+        (
+            "w/my crate (old)",
+            "w/out",
+            "src/a#b%c.rs",
+            Some(2),
+            "../my%20crate%20%28old%29/src/a%23b%25c.rs#L2",
+        ),
+        ("w/caf\u{e9}", "w", "\u{fc}.rs", None, "caf%C3%A9/%C3%BC.rs"),
+        ("w/a:b", "w", "x.rs", None, "./a:b/x.rs"),
+        ("w/a:b", "w/out", "x.rs", None, "../a:b/x.rs"),
+        ("w", "w", ".", None, "."),
+    ];
+
+    const TEXT_CASES: &[(&str, Option<u32>, &str)] = &[
+        (REL, Some(136), "src/prompt.rs:136"),
+        (REL, None, "src/prompt.rs"),
+        ("./src/../src//x.rs", Some(1), "src/x.rs:1"),
+        ("src/../../shared/x.rs", None, "../shared/x.rs"),
+        ("src/a#b%c.rs", Some(2), "src/a#b%c.rs:2"),
+        ("src/a/b.rs", Some(7), "src/a/b.rs:7"),
+    ];
+
     #[test]
-    fn out_dir_inside_beside_equal_to_and_above_the_crate() {
-        for (out_dir, expected, root) in [
-            ("w/mycrate/out", "../src/prompt.rs#L136", ".."),
-            ("w/docs", "../mycrate/src/prompt.rs#L136", "../mycrate"),
-            ("w/mycrate", "src/prompt.rs#L136", "."),
-            ("w", "mycrate/src/prompt.rs#L136", "mycrate"),
-        ] {
+    fn unix_link_cases() {
+        for &(out_dir, expected, root) in LAYOUT_CASES {
             let base = unix("w/mycrate", out_dir);
-            assert_eq!(base.target(REL, Some(136)), expected, "out dir {out_dir}");
-            assert_eq!(base.root(), root, "out dir {out_dir}");
+            assert_eq!(base.target(REL, Some(136)), expected, "{out_dir}");
+            assert_eq!(base.root(), root, "{out_dir}");
         }
-    }
-
-    #[test]
-    fn line_and_whole_file_forms() {
+        for &(crate_dir, out_dir, rel, line, target) in UNIX_TARGET_CASES {
+            let base = unix(crate_dir, out_dir);
+            assert_eq!(
+                base.target(rel, line),
+                target,
+                "{crate_dir} -> {out_dir} ({rel})"
+            );
+        }
         let base = unix("w/mycrate", "w/mycrate/out");
-        assert_eq!(base.text(REL, Some(136)), "src/prompt.rs:136");
-        assert_eq!(base.text(REL, None), "src/prompt.rs");
-        assert_eq!(base.target(REL, Some(136)), "../src/prompt.rs#L136");
-        assert_eq!(base.target(REL, None), "../src/prompt.rs");
-    }
-
-    #[test]
-    fn text_uses_forward_slashes() {
-        let base = unix("w/mycrate", "w");
-        assert_eq!(base.text("src/a/b.rs", Some(7)), "src/a/b.rs:7");
+        for &(rel, line, expected) in TEXT_CASES {
+            assert_eq!(base.text(rel, line), expected, "{rel}");
+        }
+        assert_eq!(
+            unix("w/my crate (old)", "w/out").root(),
+            "../my crate (old)"
+        );
         // A backslash separates names only on Windows; on Unix it is part of a name.
-        let expected = if cfg!(windows) {
+        let slash = if cfg!(windows) {
             "src/a/b.rs:7"
         } else {
             r"src\a\b.rs:7"
         };
-        assert_eq!(base.text(r"src\a\b.rs", Some(7)), expected);
-    }
-
-    #[test]
-    fn rel_dot_segments_are_resolved() {
-        let base = unix("w/mycrate", "w/mycrate/out");
-        assert_eq!(base.text("./src/../src//x.rs", Some(1)), "src/x.rs:1");
-        assert_eq!(base.target("./src/../src//x.rs", Some(1)), "../src/x.rs#L1");
-        assert_eq!(base.text("src/../../shared/x.rs", None), "../shared/x.rs");
-        assert_eq!(
-            base.target("src/../../shared/x.rs", None),
-            "../../shared/x.rs"
-        );
+        assert_eq!(base.text(r"src\a\b.rs", Some(7)), slash);
     }
 
     #[test]
@@ -368,66 +412,63 @@ mod tests {
     }
 
     #[test]
-    fn different_drives_give_a_file_url() {
-        let base = LinkBase {
-            crate_dir: abs(Root::Disk(b'C'), "Users/x/crate"),
-            out_dir: abs(Root::Disk(b'D'), "out"),
-        };
-        let url = "file:///C:/Users/x/crate/src/prompt.rs";
-        assert_eq!(base.target(REL, Some(136)), format!("{url}#L136"));
-        assert_eq!(base.target(REL, None), url);
-        assert_eq!(base.text(REL, Some(136)), "src/prompt.rs:136");
-        assert_eq!(base.root(), "C:/Users/x/crate");
-    }
-
-    #[test]
-    fn different_shares_give_a_file_url() {
-        let url = "file://server/share/crate/src/prompt.rs#L1";
-        for out_dir in [
-            abs(unc("server", "other"), "out"),
-            abs(Root::Disk(b'C'), "out"),
-        ] {
-            let base = LinkBase {
-                crate_dir: abs(unc("server", "share"), "crate"),
-                out_dir,
+    fn windows_and_unc_root_cases() {
+        let check =
+            |label: &str, crate_dir: AbsPath, out_dir: AbsPath, line, target: &str, root: &str| {
+                let base = LinkBase { crate_dir, out_dir };
+                assert_eq!(base.target(REL, line), target, "{label}: target");
+                assert_eq!(base.root(), root, "{label}: root");
             };
-            assert_eq!(base.target(REL, Some(1)), url);
-            assert_eq!(base.root(), "//server/share/crate");
-        }
-    }
-
-    #[test]
-    fn windows_roots_ignore_case_and_keep_the_spelling() {
-        let base = LinkBase {
-            crate_dir: abs(Root::Disk(b'c'), "Users/\u{c4}rger/MyCrate"),
-            out_dir: abs(Root::Disk(b'C'), "users/\u{e4}rger/out"),
-        };
-        assert_eq!(base.target(REL, Some(1)), "../MyCrate/src/prompt.rs#L1");
-        let base = LinkBase {
-            crate_dir: abs(unc("Server", "Share"), "MyCrate"),
-            out_dir: abs(unc("server", "share"), "out"),
-        };
-        assert_eq!(base.target(REL, Some(1)), "../MyCrate/src/prompt.rs#L1");
-    }
-
-    #[test]
-    fn unix_root_compares_names_exactly() {
-        let base = unix("W/mycrate", "w/out");
-        assert_eq!(
-            base.target(REL, Some(1)),
-            "../../W/mycrate/src/prompt.rs#L1"
+        let drive_url = "file:///C:/Users/x/crate/src/prompt.rs";
+        check(
+            "drives line",
+            abs(Root::Disk(b'C'), "Users/x/crate"),
+            abs(Root::Disk(b'D'), "out"),
+            Some(136),
+            &format!("{drive_url}#L136"),
+            "C:/Users/x/crate",
         );
-    }
-
-    #[test]
-    fn target_is_percent_encoded_and_text_is_not() {
-        let base = unix("w/my crate (old)", "w/out");
-        assert_eq!(base.root(), "../my crate (old)");
-        let target = "../my%20crate%20%28old%29/src/a%23b%25c.rs#L2";
-        assert_eq!(base.target("src/a#b%c.rs", Some(2)), target);
-        assert_eq!(base.text("src/a#b%c.rs", Some(2)), "src/a#b%c.rs:2");
-        let base = unix("w/caf\u{e9}", "w");
-        assert_eq!(base.target("\u{fc}.rs", None), "caf%C3%A9/%C3%BC.rs");
+        check(
+            "drives whole",
+            abs(Root::Disk(b'C'), "Users/x/crate"),
+            abs(Root::Disk(b'D'), "out"),
+            None,
+            drive_url,
+            "C:/Users/x/crate",
+        );
+        let unc_url = "file://server/share/crate/src/prompt.rs#L1";
+        check(
+            "unc shares",
+            abs(unc("server", "share"), "crate"),
+            abs(unc("server", "other"), "out"),
+            Some(1),
+            unc_url,
+            "//server/share/crate",
+        );
+        check(
+            "unc to drive",
+            abs(unc("server", "share"), "crate"),
+            abs(Root::Disk(b'C'), "out"),
+            Some(1),
+            unc_url,
+            "//server/share/crate",
+        );
+        check(
+            "drive case",
+            abs(Root::Disk(b'c'), "Users/\u{c4}rger/MyCrate"),
+            abs(Root::Disk(b'C'), "users/\u{e4}rger/out"),
+            Some(1),
+            "../MyCrate/src/prompt.rs#L1",
+            "../MyCrate",
+        );
+        check(
+            "unc case",
+            abs(unc("Server", "Share"), "MyCrate"),
+            abs(unc("server", "share"), "out"),
+            Some(1),
+            "../MyCrate/src/prompt.rs#L1",
+            "../MyCrate",
+        );
     }
 
     #[test]
@@ -438,33 +479,51 @@ mod tests {
         assert_eq!(encode(&[0x00, 0x7F, 0xFF]), "%00%7F%FF");
     }
 
-    #[test]
-    fn a_colon_in_the_first_segment_gets_a_dot_slash() {
-        assert_eq!(unix("w/a:b", "w").target("x.rs", None), "./a:b/x.rs");
-        assert_eq!(unix("w/a:b", "w/out").target("x.rs", None), "../a:b/x.rs");
-    }
-
-    #[test]
-    fn a_path_to_the_out_dir_itself_is_a_dot() {
-        assert_eq!(unix("w", "w").target(".", None), ".");
-    }
+    #[cfg(windows)]
+    const WINDOWS_TARGET_CASES: &[(&str, &str, &str)] = &[
+        (
+            r"\\?\C:\w\mycrate",
+            r"C:\w\out",
+            "../mycrate/src/prompt.rs#L1",
+        ),
+        (
+            r"C:\w\mycrate",
+            r"\\?\c:\W\out",
+            "../mycrate/src/prompt.rs#L1",
+        ),
+        (
+            r"\\?\UNC\server\share\mycrate",
+            r"\\server\share\out",
+            "../mycrate/src/prompt.rs#L1",
+        ),
+        (
+            r"\\?\C:\w\mycrate",
+            r"D:\out",
+            "file:///C:/w/mycrate/src/prompt.rs#L1",
+        ),
+        (
+            r"\\?\UNC\server\share\mycrate",
+            r"C:\out",
+            "file://server/share/mycrate/src/prompt.rs#L1",
+        ),
+        (
+            r"c:\Users\X\MyCrate",
+            r"C:\users\x\out",
+            "../MyCrate/src/prompt.rs#L1",
+        ),
+    ];
 
     #[cfg(windows)]
     #[test]
-    fn extended_length_prefix_never_appears() {
-        let target = |crate_dir: &str, out_dir: &str| {
+    fn windows_path_target_cases() {
+        for &(crate_dir, out_dir, expected) in WINDOWS_TARGET_CASES {
             let base = LinkBase::new(Path::new(crate_dir), Path::new(out_dir)).unwrap();
-            base.target(REL, Some(1))
-        };
-        let relative = "../mycrate/src/prompt.rs#L1";
-        assert_eq!(target(r"\\?\C:\w\mycrate", r"C:\w\out"), relative);
-        assert_eq!(target(r"C:\w\mycrate", r"\\?\c:\W\out"), relative);
-        let unc_crate = r"\\?\UNC\server\share\mycrate";
-        assert_eq!(target(unc_crate, r"\\server\share\out"), relative);
-        let url = "file:///C:/w/mycrate/src/prompt.rs#L1";
-        assert_eq!(target(r"\\?\C:\w\mycrate", r"D:\out"), url);
-        let url = "file://server/share/mycrate/src/prompt.rs#L1";
-        assert_eq!(target(unc_crate, r"C:\out"), url);
+            assert_eq!(
+                base.target(REL, Some(1)),
+                expected,
+                "{crate_dir} -> {out_dir}"
+            );
+        }
     }
 
     #[cfg(windows)]
@@ -474,14 +533,6 @@ mod tests {
         assert_eq!(split(path), abs(Root::Disk(b'C'), "w/mycrate"));
         let path = Path::new(r"\\?\UNC\server\share\a\..\b");
         assert_eq!(split(path), abs(unc("server", "share"), "b"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_paths_ignore_case() {
-        let crate_dir = Path::new(r"c:\Users\X\MyCrate");
-        let base = LinkBase::new(crate_dir, Path::new(r"C:\users\x\out")).unwrap();
-        assert_eq!(base.target(REL, Some(1)), "../MyCrate/src/prompt.rs#L1");
     }
 
     #[cfg(windows)]

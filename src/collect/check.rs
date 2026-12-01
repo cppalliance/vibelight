@@ -3,16 +3,19 @@
 //! the facts collection keeps for each crate, and the manifest facts of each
 //! package.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::collect::attr_facts::SERDE_PATH_KEYS;
-use crate::collect::body::tokens::{MIN_TOKENS, SHINGLE};
-use crate::collect::check_nodes::check_nodes;
+use super::SERDE_PATH_KEYS;
+use super::body::{MIN_TOKENS, SHINGLE};
 use crate::inputs::Package;
-use crate::model::{Crate, DeclKind, ItemKind, Member, MemberKind, RefId, Shape};
+use crate::model::{
+    Crate, DeclKind, Foreign, ItemKind, Member, MemberKind, Meta, RefId, Shape, Sig, VariantFields,
+    name_order,
+};
 use crate::model_body::{Body, BodyFacts, BodyId, BodyKind, Owner, Placement, Role, Root};
 use crate::root::TargetKind;
 
@@ -102,48 +105,73 @@ fn check_body(krate: &Crate, id: BodyId) -> Result<(), String> {
 fn owner_holds(krate: &Crate, body: &Body) -> bool {
     let wanted = |kind: &MemberKind| match body.kind {
         BodyKind::AssocConst => matches!(kind, MemberKind::Const { .. }),
-        _ => matches!(kind, MemberKind::Fn(_)),
+        BodyKind::Method | BodyKind::TraitImplMethod | BodyKind::TraitDefault => {
+            matches!(kind, MemberKind::Fn(_))
+        }
+        BodyKind::Fn
+        | BodyKind::Const
+        | BodyKind::Static
+        | BodyKind::Discriminant
+        | BodyKind::AnonConst => false,
     };
     let named =
         |members: &[Member], name: &str| members.iter().any(|m| m.name == name && wanted(&m.kind));
-    match (&body.owner, body.kind) {
-        (Owner::Item(at), BodyKind::Fn | BodyKind::Const | BodyKind::Static) => {
+    match &body.owner {
+        Owner::Item(at) => {
             let item = krate
                 .modules
                 .get(at.module)
-                .and_then(|m| m.items.get(at.item));
-            matches!(
-                (item.map(|i| &i.kind), body.kind),
-                (Some(ItemKind::Fn(_)), BodyKind::Fn)
-                    | (Some(ItemKind::Const { .. }), BodyKind::Const)
-                    | (Some(ItemKind::Static { .. }), BodyKind::Static)
-            )
+                .and_then(|m| m.items.get(at.item))
+                .map(|i| &i.kind);
+            match body.kind {
+                BodyKind::Fn => matches!(item, Some(ItemKind::Fn(_))),
+                BodyKind::Const => matches!(item, Some(ItemKind::Const { .. })),
+                BodyKind::Static => matches!(item, Some(ItemKind::Static { .. })),
+                BodyKind::Method
+                | BodyKind::TraitImplMethod
+                | BodyKind::TraitDefault
+                | BodyKind::AssocConst
+                | BodyKind::Discriminant
+                | BodyKind::AnonConst => false,
+            }
         }
-        (Owner::Anon(module), BodyKind::AnonConst) => *module < krate.modules.len(),
-        (
-            Owner::Impl(i, name),
-            BodyKind::Method | BodyKind::TraitImplMethod | BodyKind::AssocConst,
-        ) => krate
-            .impls
-            .get(*i)
-            .is_some_and(|item| match (body.kind, item.trait_.is_some()) {
-                (BodyKind::Method | BodyKind::AssocConst, false) => named(&item.members, name),
-                (BodyKind::TraitImplMethod | BodyKind::AssocConst, true) => {
-                    named(&item.trait_members, name)
-                }
-                _ => false,
-            }),
-        (Owner::Trait(d, name), BodyKind::TraitDefault | BodyKind::AssocConst) => krate
-            .decls
-            .get(*d)
-            .is_some_and(|decl| decl.kind == DeclKind::Trait && named(&decl.members, name)),
-        (Owner::Variant(d, name), BodyKind::Discriminant) => {
-            krate.decls.get(*d).is_some_and(|decl| match &decl.shape {
-                Shape::Enum(variants) => variants.iter().any(|v| v.name == *name),
-                _ => false,
-            })
+        Owner::Anon(module) => body.kind == BodyKind::AnonConst && *module < krate.modules.len(),
+        Owner::Impl(i, name) => krate.impls.get(*i).is_some_and(|item| match body.kind {
+            BodyKind::Method => item.trait_.is_none() && named(&item.members, name),
+            BodyKind::TraitImplMethod => item.trait_.is_some() && named(&item.trait_members, name),
+            BodyKind::AssocConst => {
+                let list = if item.trait_.is_some() {
+                    &item.trait_members
+                } else {
+                    &item.members
+                };
+                named(list, name)
+            }
+            BodyKind::Fn
+            | BodyKind::TraitDefault
+            | BodyKind::Const
+            | BodyKind::Static
+            | BodyKind::Discriminant
+            | BodyKind::AnonConst => false,
+        }),
+        Owner::Trait(d, name) => {
+            matches!(body.kind, BodyKind::TraitDefault | BodyKind::AssocConst)
+                && krate
+                    .decls
+                    .get(*d)
+                    .is_some_and(|decl| decl.kind == DeclKind::Trait && named(&decl.members, name))
         }
-        _ => false,
+        Owner::Variant(d, name) => {
+            body.kind == BodyKind::Discriminant
+                && krate.decls.get(*d).is_some_and(|decl| match &decl.shape {
+                    Shape::Enum(variants) => variants.iter().any(|v| v.name == *name),
+                    Shape::Named
+                    | Shape::Tuple(_)
+                    | Shape::Unit
+                    | Shape::Trait { .. }
+                    | Shape::Alias(_) => false,
+                })
+        }
     }
 }
 
@@ -272,6 +300,111 @@ fn check_shape(facts: &BodyFacts, lines: RangeInclusive<u32>) -> Result<(), Stri
     Ok(())
 }
 
+/// Checks a crate's node facts: test-only ranges and files, trait impl
+/// members, and every node's raw doc text and lint attributes.
+fn check_nodes(krate: &Crate) -> Result<(), String> {
+    let files = krate.files.len();
+    let in_file = |(file, range): &(usize, Range<usize>)| {
+        *file < files && range.start <= range.end && range.end <= krate.files[*file].text.len()
+    };
+    let key = |(file, range): &(usize, Range<usize>)| (*file, range.start, range.end);
+    let ranges = &krate.test_ranges;
+    if !ranges.iter().all(in_file) || !ranges.windows(2).all(|w| key(&w[0]) <= key(&w[1])) {
+        return Err("the test-only ranges are out of their files or not sorted".to_owned());
+    }
+    let tests = &krate.test_files;
+    if tests.iter().any(|t| t.contains('\\')) || !tests.windows(2).all(|w| w[0] < w[1]) {
+        return Err("the test files are not sorted, each once, with forward slashes".to_owned());
+    }
+    for (i, item) in krate.impls.iter().enumerate() {
+        if item.trait_.is_none() && !item.trait_members.is_empty() {
+            return Err(format!("inherent impl {i} has trait members"));
+        }
+        for member in &item.trait_members {
+            let name = &member.name;
+            let refs = member
+                .kind
+                .refs()
+                .ok_or_else(|| format!("trait member {name} of impl {i} has no signature"))?;
+            if refs
+                .iter()
+                .any(|&r| krate.refs.get(r).is_none_or(|t| !t.comment))
+            {
+                return Err(format!(
+                    "trait member {name} of impl {i} writes a counted reference"
+                ));
+            }
+        }
+    }
+    check_metas(krate)
+}
+
+/// Checks the raw doc text and lint attributes of every node collect built
+/// them for.
+fn check_metas(krate: &Crate) -> Result<(), String> {
+    let check = |raw_doc: Option<&str>, lints: &[String]| -> Result<(), String> {
+        let sorted = lints
+            .windows(2)
+            .all(|w| name_order(&w[0], &w[1]) == Ordering::Less);
+        let trimmed =
+            raw_doc.is_none_or(|d| !d.is_empty() && !d.starts_with('\n') && !d.ends_with('\n'));
+        if !sorted || !trimmed {
+            return Err("a node's lints are not sorted or its raw doc is not trimmed".to_owned());
+        }
+        Ok(())
+    };
+    let check_meta = |meta: &Meta| check(meta.raw_doc.as_deref(), &meta.lints);
+    let check_sig = |sig: &Sig| sig.params.iter().try_for_each(|p| check_meta(&p.meta));
+    for decl in &krate.decls {
+        check_meta(&decl.meta)?;
+        match &decl.shape {
+            Shape::Tuple(params) => params.iter().try_for_each(|p| check_meta(&p.meta))?,
+            Shape::Enum(variants) => {
+                for variant in variants {
+                    check_meta(&variant.meta)?;
+                    match &variant.fields {
+                        VariantFields::Tuple(params) | VariantFields::Named(params) => {
+                            params.iter().try_for_each(|p| check_meta(&p.meta))?;
+                        }
+                        VariantFields::Unit => {}
+                    }
+                }
+            }
+            Shape::Named | Shape::Unit | Shape::Trait { .. } | Shape::Alias(_) => {}
+        }
+    }
+    let impl_members = krate
+        .impls
+        .iter()
+        .flat_map(|i| i.members.iter().chain(&i.trait_members));
+    for member in krate
+        .decls
+        .iter()
+        .flat_map(|d| &d.members)
+        .chain(impl_members)
+    {
+        check_meta(&member.meta)?;
+        if let MemberKind::Fn(sig) = &member.kind {
+            check_sig(sig)?;
+        }
+    }
+    for item in krate.modules.iter().flat_map(|m| &m.items) {
+        check_meta(&item.meta)?;
+        if let ItemKind::Fn(sig)
+        | ItemKind::Foreign {
+            item: Foreign::Fn(sig),
+            ..
+        } = &item.kind
+        {
+            check_sig(sig)?;
+        }
+    }
+    for module in &krate.modules {
+        check(module.raw_doc.as_deref(), &module.lints)?;
+    }
+    Ok(())
+}
+
 /// Checks that a fact's reference is the comment reference for its path,
 /// with `value` saying whether it may be a value.
 fn check_ref(krate: &Crate, id: RefId, path: &[String], value: bool) -> Result<(), String> {
@@ -306,7 +439,7 @@ fn check_prefix(krate: &Crate, prefix: Option<RefId>, path: &[String]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collect::body::facts::tests::collected;
+    use crate::collect::tests::collected;
 
     const LIB: &str = "pub struct Gauge { level: u8 }\n\
                        impl Gauge {\n\
@@ -325,16 +458,16 @@ mod tests {
     /// Collects `LIB`, breaks it with `edit`, and checks that validation
     /// fails with an internal error that says `why`.
     fn fails(edit: impl FnOnce(&mut Crate), why: &str) {
-        let (_tmp, mut krate) = collected(LIB);
+        let mut krate = collected(LIB);
         edit(&mut krate);
         let error = validate_body_facts(&krate).unwrap_err().to_string();
-        assert!(error.starts_with("internal error"), "{error}");
+        assert!(error.starts_with("internal error"), "{why}: {error}");
         assert!(error.contains(why), "{error} does not say {why}");
     }
 
     #[test]
     fn a_collected_crate_keeps_every_invariant() {
-        let (_tmp, krate) = collected(LIB);
+        let krate = collected(LIB);
         validate_body_facts(&krate).unwrap();
         let read = &krate.bodies[0].facts;
         assert!(!read.fingerprint.shingles.is_empty(), "read is long enough");
@@ -347,31 +480,22 @@ mod tests {
 
     #[test]
     fn broken_facts_are_internal_errors() {
+        fails(|k| k.bodies.push(k.bodies[0].clone()), "repeats");
         fails(
-            |krate| {
-                let first = krate.bodies[0].clone();
-                krate.bodies.push(first);
-            },
-            "repeats",
-        );
-        fails(
-            |krate| krate.bodies[0].facts.fingerprint.shingles.reverse(),
+            |k| k.bodies[0].facts.fingerprint.shingles.reverse(),
             "shingles",
         );
         fails(
-            |krate| krate.bodies[0].facts.calls[0].full_ref = usize::MAX,
+            |k| k.bodies[0].facts.calls[0].full_ref = usize::MAX,
             "reference",
         );
+        fails(|k| k.bodies[0].owner = Owner::Anon(0), "does not hold");
         fails(
-            |krate| krate.bodies[0].owner = Owner::Anon(0),
-            "does not hold",
-        );
-        fails(
-            |krate| krate.bodies[0].facts.comments[0].stmt = Some(usize::MAX),
+            |k| k.bodies[0].facts.comments[0].stmt = Some(usize::MAX),
             "misplaced",
         );
         fails(
-            |krate| krate.modules[0].lints = vec!["warn(a)".to_owned(), "allow(b)".to_owned()],
+            |k| k.modules[0].lints = vec!["warn(a)".into(), "allow(b)".into()],
             "lints",
         );
     }

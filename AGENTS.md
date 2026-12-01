@@ -9,7 +9,7 @@
 
 ## Structural rules
 
-- A file holds one concept and has no length limit. Split a file only when it holds a second unrelated concept. Size limits sit on functions and types: clippy holds a function to 100 lines and 7 arguments, and `tests/it/type_size.rs` holds a type to 25 inherent methods across its `impl` blocks and a struct to 12 named fields. Split an oversized type by responsibility; a new entry in that test's `ALLOWED` list is a plan decision with a reason, never a way to make a change pass.
+- 1 file holds 1 domain concept with no length limit. Split a file only when it holds a second unrelated concept.
 - Production code uses the standard module layout: `foo.rs`, with `foo/bar.rs` for its children, and never `mod.rs`. No `#[path]`, apart from the test files below and the build script's `build/structure.rs`, which `tests/it/structure.rs` shares, and no inline `mod` blocks but tests. A module never has exactly one child file (tests aside): merge it, or make it a peer module `foo_bar.rs` declared beside `foo.rs`.
 - The HTML code is below `src/html` and the markdown code is below `src/md`. Neither names a module of the other: `build/structure.rs` fails the build on a `crate::md` path below `src/html` and on a `crate::html` path below `src/md`. Code that both use stays outside the two folders, as does the code that runs both.
 - Test code goes at the bottom of the file under test in a `#[cfg(test)] mod tests { }` block when practical, and otherwise in `foo-tests.rs` beside it, wired with `#[path = "foo-tests.rs"] mod tests;`. A big test file may split by topic into siblings named after it, `foo-tests-topic.rs`. Top-level `tests/` trees follow Cargo's conventions.

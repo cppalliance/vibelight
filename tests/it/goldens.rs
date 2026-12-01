@@ -9,7 +9,7 @@
 
 use std::fs;
 
-use crate::support::{fixtures, has_ext, input_of, outputs_with_streams};
+use crate::support::{fixture_names, fixtures, has_ext, input_of, outputs_with_streams};
 
 /// The fixtures whose runs warn on stderr on purpose and whose own tests in
 /// `cli.rs` check every line of it.
@@ -94,7 +94,7 @@ macro_rules! goldens {
         #[test]
         fn every_fixture_has_a_golden_test() {
             let listed = [$($fixture),*];
-            for name in crate::support::fixture_names() {
+            for name in fixture_names() {
                 assert!(listed.contains(&name.as_str()), "fixture {name} has no golden test");
             }
         }

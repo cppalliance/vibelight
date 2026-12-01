@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::support::{fixture_names, fixtures, has_ext, input_of, outputs};
+use crate::support::{file_text, fixture_names, fixtures, has_ext, input_of, outputs};
 
 /// Returns each target's markdown and HTML text, for every fixture.
 fn pairs() -> Vec<(String, String, String)> {
@@ -139,11 +139,7 @@ fn only_the_html_file_holds_ids_and_in_page_links() {
 #[test]
 fn html_escapes_angle_brackets_and_ampersands() {
     let written = outputs(&input_of(&fixtures().join("names")));
-    let html = &written
-        .iter()
-        .find(|(f, _)| f == "names.html")
-        .expect("names.html is written")
-        .1;
+    let html = file_text(&written, "names.html");
     assert!(html.contains("Option&lt;Vec&lt;"));
     assert!(html.contains(")]&amp; 'a"));
     assert!(!html.contains("Option<Vec<"));

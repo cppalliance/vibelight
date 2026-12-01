@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::analysis::AnalysisRun;
 use crate::analysis::tests::{MANIFEST, fixture, run, run_with};
-use crate::md::leads::{self, Lead, Mode, SUMMARY_ABOVE, Summary};
+use crate::md::leads::{self, Lead, Mode, SUMMARY_ABOVE, Subject, Summary};
 
 /// Shows a lead's subjects joined by `, `, each as its path below its
 /// crate's root, after its target's index when the run has several.
@@ -63,6 +63,43 @@ pub(crate) fn found(files: &[(&str, &str)], id: &str) -> Vec<String> {
 /// one `lib.rs`.
 pub(crate) fn lib(source: &str, id: &str) -> Vec<String> {
     found(&[MANIFEST, ("src/lib.rs", source)], id)
+}
+
+/// Asserts what `id` finds in a library and that it finds nothing in a
+/// close one.
+pub(crate) fn finds(id: &str, positive: &str, expected: &[&str], negative: &str) {
+    assert_eq!(lib(positive, id), expected, "{id} on its case");
+    assert_eq!(
+        lib(negative, id),
+        Vec::<String>::new(),
+        "{id} on the close case"
+    );
+}
+
+/// Asserts what `id` finds in a package made of `files` and that it finds
+/// nothing in a close one.
+pub(crate) fn finds_in(
+    id: &str,
+    positive: &[(&str, &str)],
+    expected: &[&str],
+    negative: &[(&str, &str)],
+) {
+    assert_eq!(found(positive, id), expected, "{id} on its case");
+    assert_eq!(
+        found(negative, id),
+        Vec::<String>::new(),
+        "{id} on the close case"
+    );
+}
+
+/// Asserts the mode, limits, and evidence of the one lead with `id` in a
+/// library.
+pub(crate) fn shows(source: &str, id: &str, mode: Mode, limits: &[&str], evidence: &str) {
+    with_leads(&[MANIFEST, ("src/lib.rs", source)], |_, leads| {
+        let lead = leads.iter().find(|l| l.id == id).unwrap();
+        assert_eq!((lead.mode, lead.limits.as_slice()), (mode, limits), "{id}");
+        assert_eq!(lead.evidence, evidence, "{id}");
+    });
 }
 
 /// Returns the ids and shown subjects of the checked leads of a library
@@ -156,6 +193,36 @@ fn quiet_entries_drop_their_leads_before_the_summary_and_count_them() {
     );
 }
 
+type LeadMutation = fn(&mut Vec<Lead>);
+
+const BROKEN_LEAD_CASES: &[(&str, LeadMutation, &str)] = &[
+    ("reversed-order", |l| l.reverse(), "order"),
+    ("unknown-id", |l| l[0].id = "no-such-lead", "registry"),
+    ("empty-subjects", |l| l[0].subjects.clear(), "subject"),
+    ("bad-target-file", |l| l[0].target_files.push(9), "targets"),
+    ("unknown-limit", |l| l[0].limits.push("telepathy"), "limit"),
+    ("zero-line-loc", |l| l[0].locs[0].line = 0, "location"),
+    (
+        "absence-mode-mismatch",
+        |l| {
+            l[0].id = "pub-off-surface";
+            l[0].mode = Mode::Resolved;
+        },
+        "absence",
+    ),
+    (
+        "small-summary-count",
+        |l| {
+            l[0].summary = Some(Summary {
+                target: 0,
+                module: 0,
+                count: 2,
+            });
+        },
+        "summarizes",
+    ),
+];
+
 #[test]
 fn a_broken_lead_fails_validation() {
     let files = [
@@ -166,28 +233,12 @@ fn a_broken_lead_fails_validation() {
         ),
     ];
     with_leads(&files, |run, good| {
-        let broken = |change: &dyn Fn(&mut Vec<Lead>)| {
+        for &(label, mutate, expected) in BROKEN_LEAD_CASES {
             let mut leads = good.to_vec();
-            change(&mut leads);
-            leads::validate(&leads, run).unwrap_err()
-        };
-        assert!(broken(&|l| l.reverse()).contains("order"));
-        assert!(broken(&|l| l[0].id = "no-such-lead").contains("registry"));
-        assert!(broken(&|l| l[0].subjects.clear()).contains("subject"));
-        assert!(broken(&|l| l[0].target_files.push(9)).contains("targets"));
-        assert!(broken(&|l| l[0].limits.push("telepathy")).contains("limit"));
-        assert!(broken(&|l| l[0].locs[0].line = 0).contains("location"));
-        let absent = |l: &mut Vec<Lead>| {
-            l[0].id = "pub-off-surface";
-            l[0].mode = Mode::Resolved;
-        };
-        assert!(broken(&absent).contains("absence"));
-        let summary = Summary {
-            target: 0,
-            module: 0,
-            count: 2,
-        };
-        assert!(broken(&|l| l[0].summary = Some(summary)).contains("summarizes"));
+            mutate(&mut leads);
+            let err = leads::validate(&leads, run).unwrap_err();
+            assert!(err.contains(expected), "{label}: {err}");
+        }
     });
 }
 
@@ -296,4 +347,83 @@ fn the_glossary_in_the_lens_gives_every_registered_id_one_bullet_in_order() {
     let mut dashed = entry.to_vec();
     dashed[5] = "  - Verify: read the readers -- all of them.";
     assert!(glossary_ids(&dashed).is_err(), "a double dash fails");
+}
+
+fn quiet_lead(id: &'static str, paths: &[(usize, &str)]) -> Lead {
+    let mut lead = Lead::new(id, Mode::DirectSyntax, "seen");
+    for &(target, path) in paths {
+        lead.subjects.push(Subject {
+            target,
+            module: 0,
+            path: path.split("::").map(str::to_owned).collect(),
+        });
+        if !lead.target_files.contains(&target) {
+            lead.target_files.push(target);
+        }
+    }
+    lead
+}
+
+fn apply_quiet_cases(entries: &[&str]) -> (Vec<&'static str>, Vec<usize>, Vec<String>) {
+    let mut leads = vec![
+        quiet_lead("forwarder", &[(0, "detail::parse_error_from_inner")]),
+        quiet_lead("forwarder", &[(0, "parse::run")]),
+        quiet_lead("repeated-number", &[(0, "fence::is_lua"), (1, "lua::open")]),
+        quiet_lead("papercut", &[(1, "crate")]),
+    ];
+    let entries: Vec<String> = entries.iter().map(|e| (*e).to_owned()).collect();
+    let (counts, notes) = super::apply_quiet(&mut leads, &entries, 2);
+    (leads.iter().map(|l| l.id).collect(), counts, notes)
+}
+
+type QuietCase = (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [usize],
+    &'static [&'static str],
+);
+
+const QUIET_CASES: &[QuietCase] = &[
+    (
+        "id-and-prefix-glob",
+        &["repeated-number", "forwarder:detail::*"],
+        &["forwarder", "papercut"],
+        &[2, 1],
+        &[],
+    ),
+    (
+        "recursive-glob",
+        &["forwarder:**"],
+        &["repeated-number", "papercut"],
+        &[2, 0],
+        &[],
+    ),
+    (
+        "crate-root-subject",
+        &["papercut:crate"],
+        &["forwarder", "forwarder", "repeated-number"],
+        &[0, 1],
+        &[],
+    ),
+    (
+        "unmatched-entries-become-notes-in-order",
+        &["forwarder:fence::*", "no-such-lead", "papercut"],
+        &["forwarder", "forwarder", "repeated-number"],
+        &[0, 1],
+        &[
+            "quiet entry forwarder:fence::* matches no lead",
+            "quiet entry no-such-lead matches no lead",
+        ],
+    ),
+];
+
+#[test]
+fn quiet_entries_drop_matching_leads_and_note_unmatched_entries() {
+    for &(label, entries, expected_kept, expected_counts, expected_notes) in QUIET_CASES {
+        let (kept, counts, notes) = apply_quiet_cases(entries);
+        assert_eq!(kept, expected_kept, "{label}");
+        assert_eq!(counts, expected_counts, "{label}");
+        assert_eq!(notes, expected_notes, "{label}");
+    }
 }

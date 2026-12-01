@@ -1,6 +1,8 @@
 //! The names that detectors compare: an identifier as its lowercase words,
 //! a parameter's pattern and type, and the one name a pattern binds.
 
+use std::mem;
+
 use crate::md::leads::types::is_word;
 use crate::model::{Seg, Text};
 use crate::typerefs::strip_raw;
@@ -33,7 +35,7 @@ pub(crate) fn bound_name(pattern: &str) -> Option<String> {
     }
     let bare = name.strip_prefix("r#").unwrap_or(name);
     let one = !bare.is_empty() && bare.chars().all(is_word) && !bare.starts_with(char::is_numeric);
-    (one && bare != "_").then(|| strip_raw(name))
+    (one && bare != "_").then(|| strip_raw(name).to_owned())
 }
 
 /// Returns an identifier's words in lowercase: split at underscores and at
@@ -43,11 +45,11 @@ pub(crate) fn words(name: &str) -> Vec<String> {
     let name = name.strip_prefix("r#").unwrap_or(name);
     let mut out = Vec::new();
     for part in name.split('_').filter(|p| !p.is_empty()) {
-        let chars: Vec<char> = part.chars().collect();
+        let mut prev: Option<char> = None;
+        let mut chars = part.chars().peekable();
         let mut word = String::new();
-        for (i, &c) in chars.iter().enumerate() {
-            let prev = i.checked_sub(1).map(|j| chars[j]);
-            let next = chars.get(i + 1).copied();
+        while let Some(c) = chars.next() {
+            let next = chars.peek().copied();
             let starts = c.is_uppercase()
                 && prev.is_some_and(|p| {
                     p.is_lowercase()
@@ -55,9 +57,10 @@ pub(crate) fn words(name: &str) -> Vec<String> {
                         || (p.is_uppercase() && next.is_some_and(char::is_lowercase))
                 });
             if starts && !word.is_empty() {
-                out.push(std::mem::take(&mut word));
+                out.push(mem::take(&mut word));
             }
             word.extend(c.to_lowercase());
+            prev = Some(c);
         }
         if !word.is_empty() {
             out.push(word);
@@ -70,16 +73,30 @@ pub(crate) fn words(name: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    const WORD_CASES: &[(&str, &str, &[&str])] = &[
+        ("camel-with-digits", "ParseV2Args", &["parse", "v2", "args"]),
+        ("acronym-prefix", "HTTPServer", &["http", "server"]),
+        ("raw-ident-snake", "r#type_name", &["type", "name"]),
+        ("raw-ident-match", "r#match", &["match"]),
+        ("trailing-digit", "old_value_2", &["old", "value", "2"]),
+    ];
+
+    const BOUND_CASES: &[(&str, &str, Option<&str>)] = &[
+        ("mut-raw-ident", "mut r#type", Some("type")),
+        ("raw-ident-match", "r#match", Some("match")),
+        ("tuple-pattern", "(a, b)", None),
+        ("wildcard", "_", None),
+        ("leading-underscore", "_unused", Some("_unused")),
+    ];
+
     #[test]
     fn identifiers_split_into_words() {
-        assert_eq!(words("ParseV2Args"), ["parse", "v2", "args"]);
-        assert_eq!(words("HTTPServer"), ["http", "server"]);
-        assert_eq!(words("r#type_name"), ["type", "name"]);
-        assert_eq!(words("old_value_2"), ["old", "value", "2"]);
-        assert_eq!(bound_name("mut r#type").as_deref(), Some("type"));
-        assert_eq!(bound_name("(a, b)"), None);
-        assert_eq!(bound_name("_"), None);
-        assert_eq!(bound_name("_unused").as_deref(), Some("_unused"));
+        for &(label, input, expected) in WORD_CASES {
+            assert_eq!(words(input), expected, "{label}");
+        }
+        for &(label, input, expected) in BOUND_CASES {
+            assert_eq!(bound_name(input).as_deref(), expected, "{label}");
+        }
     }
 
     #[test]

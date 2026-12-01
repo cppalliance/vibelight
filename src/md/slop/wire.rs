@@ -9,8 +9,8 @@ use syn::punctuated::Punctuated;
 use syn::{Meta, Token};
 
 use crate::attrs::string_value;
-use crate::md::slop::Outline;
-use crate::md::slop::schema::{Record, WireKeysRecord};
+use crate::md::slop::split::Node;
+use crate::md::slop::{Obj, Outline};
 use crate::model::{MemberKind, Shape, path_order};
 use crate::typerefs::strip_raw;
 
@@ -46,11 +46,28 @@ impl Serde {
     }
 
     fn read(&mut self, item: &Meta) {
-        let key = item
-            .path()
-            .get_ident()
-            .map(ToString::to_string)
-            .unwrap_or_default();
+        let Some(ident) = item.path().get_ident() else {
+            return;
+        };
+        if ident == "skip" {
+            self.skip = true;
+            return;
+        }
+        if ident == "flatten" {
+            self.flatten = true;
+            return;
+        }
+        let target = if ident == "rename" {
+            Some(&mut self.rename)
+        } else if ident == "alias" {
+            Some(&mut self.aliases)
+        } else if ident == "tag" || ident == "content" {
+            Some(&mut self.tags)
+        } else if ident == "rename_all" {
+            None
+        } else {
+            return;
+        };
         let values: Vec<String> = match item {
             Meta::NameValue(nv) => string_value(&nv.value).into_iter().collect(),
             Meta::List(list) => list
@@ -67,30 +84,28 @@ impl Serde {
                 .unwrap_or_default(),
             Meta::Path(_) => Vec::new(),
         };
-        match key.as_str() {
-            "rename" => self.rename.extend(values),
-            "rename_all" => self.rename_all = values.into_iter().next(),
-            "alias" => self.aliases.extend(values),
-            "tag" | "content" => self.tags.extend(values),
-            "skip" => self.skip = true,
-            "flatten" => self.flatten = true,
-            _ => {}
+        match target {
+            Some(list) => list.extend(values),
+            None => self.rename_all = values.into_iter().next(),
         }
     }
 
-    /// Returns the keys of a field or variant named `name` under a
-    /// container's `rename_all`.
-    fn keys(&self, name: &str, rule: Option<&str>, variant: bool) -> Vec<String> {
+    /// Consumes this serde attribute summary and returns the keys of a field
+    /// or variant named `name` under a container's `rename_all`.
+    fn into_keys(self, name: &str, rule: Option<&str>, variant: bool) -> Vec<String> {
         if self.skip || self.flatten {
             return Vec::new();
         }
         let name = strip_raw(name);
         let mut keys = if self.rename.is_empty() {
-            vec![rule.map_or_else(|| name.clone(), |rule| renamed(&name, rule, variant))]
+            vec![match rule {
+                Some(rule) => renamed(name, rule, variant),
+                None => name.to_owned(),
+            }]
         } else {
-            self.rename.clone()
+            self.rename
         };
-        keys.extend(self.aliases.iter().cloned());
+        keys.extend(self.aliases);
         keys
     }
 }
@@ -115,52 +130,70 @@ fn words(name: &str, variant: bool) -> Vec<String> {
 
 /// Applies a `rename_all` rule the way `serde` does.
 fn renamed(name: &str, rule: &str, variant: bool) -> String {
-    let words = words(name, variant);
-    let capital = |word: &String| {
+    let push_capital = |out: &mut String, word: &str| {
         let mut chars = word.chars();
-        chars.next().map_or_else(String::new, |first| {
-            first.to_uppercase().chain(chars).collect()
-        })
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
     };
     match rule {
         "lowercase" if variant => name.to_lowercase(),
         "UPPERCASE" => name.to_uppercase(),
-        "PascalCase" => words.iter().map(capital).collect(),
-        "camelCase" => {
-            let pascal: String = words.iter().map(capital).collect();
-            let mut chars = pascal.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_lowercase().chain(chars).collect()
-            })
+        "PascalCase" => {
+            let mut out = String::with_capacity(name.len());
+            for word in words(name, variant) {
+                push_capital(&mut out, &word);
+            }
+            out
         }
-        "snake_case" => words.join("_"),
-        "SCREAMING_SNAKE_CASE" => words.join("_").to_uppercase(),
-        "kebab-case" => words.join("-"),
-        "SCREAMING-KEBAB-CASE" => words.join("-").to_uppercase(),
+        "camelCase" => {
+            let mut out = String::with_capacity(name.len());
+            for word in words(name, variant) {
+                if out.is_empty() {
+                    out.push_str(&word);
+                } else {
+                    push_capital(&mut out, &word);
+                }
+            }
+            out
+        }
+        "snake_case" => words(name, variant).join("_"),
+        "SCREAMING_SNAKE_CASE" => words(name, variant).join("_").to_uppercase(),
+        "kebab-case" => words(name, variant).join("-"),
+        "SCREAMING-KEBAB-CASE" => words(name, variant).join("-").to_uppercase(),
         _ => name.to_owned(),
     }
 }
 
 /// Returns a record for each wire type of the target that has keys, in
 /// path order, its keys sorted.
-pub(crate) fn wire_keys(outline: &Outline<'_>) -> Vec<Record> {
+pub(crate) fn wire_keys(outline: &Outline<'_>) -> Vec<Node> {
     let krate = outline.krate();
-    let mut found: Vec<(Vec<String>, Record)> = Vec::new();
+    let mut found: Vec<(Vec<String>, Node)> = Vec::new();
     for (d, decl) in krate.decls.iter().enumerate().filter(|(_, d)| d.is_wire()) {
         let container = Serde::of(&decl.meta.attrs);
         let rule = container.rename_all.as_deref();
-        let mut keys = container.tags.clone();
+        let mut keys = container.tags;
         match &decl.shape {
             Shape::Named => {
                 for member in &decl.members {
                     if let MemberKind::Field(_) = member.kind {
-                        keys.extend(Serde::of(&member.meta.attrs).keys(&member.name, rule, false));
+                        keys.extend(Serde::of(&member.meta.attrs).into_keys(
+                            &member.name,
+                            rule,
+                            false,
+                        ));
                     }
                 }
             }
             Shape::Enum(variants) => {
                 for variant in variants {
-                    keys.extend(Serde::of(&variant.meta.attrs).keys(&variant.name, rule, true));
+                    keys.extend(Serde::of(&variant.meta.attrs).into_keys(
+                        &variant.name,
+                        rule,
+                        true,
+                    ));
                 }
             }
             Shape::Tuple(_) | Shape::Unit | Shape::Trait { .. } | Shape::Alias(_) => {}
@@ -171,12 +204,11 @@ pub(crate) fn wire_keys(outline: &Outline<'_>) -> Vec<Record> {
             continue;
         }
         let path = krate.decl_path(d);
-        let record = Record::WireKeys(WireKeysRecord {
-            path: path.join("::"),
-            keys,
-            loc: outline.own(decl.loc),
-        });
-        found.push((path, record));
+        let mut obj = Obj::new("wire-keys");
+        obj.str("path", path.join("::"))
+            .strs("keys", keys)
+            .loc("loc", &outline.own(decl.loc));
+        found.push((path, obj.build()));
     }
     found.sort_by(|a, b| path_order(&a.0, &b.0));
     found.into_iter().map(|(_, record)| record).collect()
@@ -186,41 +218,71 @@ pub(crate) fn wire_keys(outline: &Outline<'_>) -> Vec<Record> {
 mod tests {
     use super::*;
 
+    const FIELD_RENAMES: &[(&str, &str)] = &[
+        ("camelCase", "totalTokens"),
+        ("kebab-case", "total-tokens"),
+        ("PascalCase", "TotalTokens"),
+        ("lowercase", "total_tokens"),
+    ];
+
+    const VARIANT_RENAMES: &[(&str, &str)] = &[
+        ("snake_case", "read_only"),
+        ("lowercase", "readonly"),
+        ("SCREAMING_SNAKE_CASE", "READ_ONLY"),
+        ("SCREAMING-KEBAB-CASE", "READ-ONLY"),
+        ("camelCase", "readOnly"),
+    ];
+
+    type KeyCase = (
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+        &'static [&'static str],
+    );
+
+    const KEY_CASES: &[KeyCase] = &[
+        (
+            "rename-alias",
+            "serde(rename = \"id\", alias = \"key\")",
+            "name",
+            Some("camelCase"),
+            &["id", "key"],
+        ),
+        ("skip", "serde(skip)", "x", None, &[]),
+        ("flatten", "serde(flatten)", "x", None, &[]),
+        (
+            "split-rename",
+            "serde(rename(serialize = \"a\", deserialize = \"b\"))",
+            "x",
+            None,
+            &["a", "b"],
+        ),
+    ];
+
     #[test]
     fn rename_all_rules_spell_fields_and_variants_as_serde_does() {
-        assert_eq!(renamed("total_tokens", "camelCase", false), "totalTokens");
-        assert_eq!(renamed("total_tokens", "kebab-case", false), "total-tokens");
-        assert_eq!(renamed("total_tokens", "PascalCase", false), "TotalTokens");
-        assert_eq!(renamed("total_tokens", "lowercase", false), "total_tokens");
-        assert_eq!(renamed("ReadOnly", "snake_case", true), "read_only");
-        assert_eq!(renamed("ReadOnly", "lowercase", true), "readonly");
-        assert_eq!(
-            renamed("ReadOnly", "SCREAMING-KEBAB-CASE", true),
-            "READ-ONLY"
-        );
-        assert_eq!(renamed("ReadOnly", "camelCase", true), "readOnly");
+        for &(rule, expected) in FIELD_RENAMES {
+            assert_eq!(
+                renamed("total_tokens", rule, false),
+                expected,
+                "field-{rule}"
+            );
+        }
+        for &(rule, expected) in VARIANT_RENAMES {
+            assert_eq!(renamed("ReadOnly", rule, true), expected, "variant-{rule}");
+        }
     }
 
     #[test]
     fn a_rename_wins_aliases_add_and_skipped_fields_have_none() {
-        let attrs = |text: &str| vec![text.to_owned()];
-        let renamed = Serde::of(&attrs("serde(rename = \"id\", alias = \"key\")"));
-        assert_eq!(
-            renamed.keys("name", Some("camelCase"), false),
-            ["id", "key"]
-        );
-        let none: [&str; 0] = [];
-        assert_eq!(
-            Serde::of(&attrs("serde(skip)")).keys("x", None, false),
-            none
-        );
-        assert_eq!(
-            Serde::of(&attrs("serde(flatten)")).keys("x", None, false),
-            none
-        );
-        let both = Serde::of(&attrs(
-            "serde(rename(serialize = \"a\", deserialize = \"b\"))",
-        ));
-        assert_eq!(both.keys("x", None, false), ["a", "b"]);
+        for &(label, attr, name, rule, expected) in KEY_CASES {
+            let attrs = [attr.to_owned()];
+            assert_eq!(
+                Serde::of(&attrs).into_keys(name, rule, false),
+                expected,
+                "{label}"
+            );
+        }
     }
 }

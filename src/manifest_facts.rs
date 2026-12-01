@@ -4,13 +4,13 @@
 //! benches, and examples are.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 use anyhow::{Result, bail};
 use toml::{Table, Value};
 
 use crate::manifest::{self, DEP_TABLES};
-use crate::manifest_roots::{build_script, roots};
 
 /// What analysis reads from one package manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,10 +96,12 @@ pub(crate) fn read(dir: &Path) -> Result<ManifestFacts> {
         return Ok(ManifestFacts::default());
     }
     let table = manifest::read(&path)?;
-    let workspace = manifest::find_workspace(dir)?
-        .and_then(|found| manifest::read(&found.root.join("Cargo.toml")).ok())
-        .and_then(|root| root.get("workspace").and_then(Value::as_table).cloned());
-    Ok(facts(dir, &table, workspace.as_ref()))
+    let workspace_root = manifest::workspace_manifest(dir)?;
+    let workspace = workspace_root
+        .as_ref()
+        .and_then(|root| root.get("workspace"))
+        .and_then(Value::as_table);
+    Ok(facts(dir, &table, workspace))
 }
 
 fn facts(dir: &Path, table: &Table, workspace: Option<&Table>) -> ManifestFacts {
@@ -166,15 +168,14 @@ fn dep_entries(table: &Table, workspace: Option<&Table>) -> Vec<DepEntry> {
                 .filter_map(|(key, value)| Some((Some(key.as_str()), value.as_table()?))),
         );
     }
-    let mut out: BTreeMap<(String, DepKind, Option<String>), DepEntry> = BTreeMap::new();
+    let mut out: BTreeMap<(&str, DepKind, Option<&str>), DepEntry> = BTreeMap::new();
     for (target, holder) in holders {
         for (key, kind) in DEP_TABLES {
             let Some(deps) = holder.get(key).and_then(Value::as_table) else {
                 continue;
             };
             for (name, value) in deps {
-                let key = (name.clone(), kind, target.map(str::to_owned));
-                out.entry(key)
+                out.entry((name.as_str(), kind, target))
                     .or_insert_with(|| entry(name, kind, target, value, shared));
             }
         }
@@ -217,15 +218,17 @@ fn entry(
 /// Returns the `[features]` table and the implicit feature of each optional
 /// dependency that no feature names with `dep:`, sorted by name.
 fn features(table: &Table, deps: &[DepEntry]) -> Vec<Feature> {
-    let mut out: BTreeMap<String, Feature> = BTreeMap::new();
+    let mut out: BTreeMap<&str, Feature> = BTreeMap::new();
     let declared = table.get("features").and_then(Value::as_table);
     for (name, value) in declared.into_iter().flatten() {
-        let feature = Feature {
-            name: name.clone(),
-            enables: manifest::strings(Some(value)),
-            implicit: false,
-        };
-        out.insert(name.clone(), feature);
+        out.insert(
+            name.as_str(),
+            Feature {
+                name: name.clone(),
+                enables: manifest::strings(Some(value)),
+                implicit: false,
+            },
+        );
     }
     let named: BTreeSet<String> = out
         .values()
@@ -234,17 +237,83 @@ fn features(table: &Table, deps: &[DepEntry]) -> Vec<Feature> {
         .map(str::to_owned)
         .collect();
     for dep in deps.iter().filter(|d| d.optional) {
-        if named.contains(&dep.name) || out.contains_key(&dep.name) {
+        if named.contains(&dep.name) {
             continue;
         }
-        let feature = Feature {
+        out.entry(dep.name.as_str()).or_insert_with(|| Feature {
             name: dep.name.clone(),
             enables: vec![format!("dep:{}", dep.name)],
             implicit: true,
-        };
-        out.insert(dep.name.clone(), feature);
+        });
     }
     out.into_values().collect()
+}
+
+/// Returns the build script: `package.build` when it names a file, or else
+/// `build.rs` when it exists and `build` is not `false`.
+fn build_script(dir: &Path, package: Option<&Table>) -> Option<String> {
+    match package.and_then(|p| p.get("build")) {
+        Some(Value::String(path)) => Some(path.replace('\\', "/")),
+        Some(Value::Boolean(false)) => None,
+        _ => dir
+            .join("build.rs")
+            .is_file()
+            .then(|| "build.rs".to_owned()),
+    }
+}
+
+/// Returns the roots of one kind of target, crate-relative, sorted, each
+/// once: each `[[kind]]` entry's `path`, or its default place, and, with
+/// `auto`, each `folder/*.rs` and `folder/*/main.rs`.
+fn roots(dir: &Path, table: &Table, kind: &str, folder: &str, auto: bool) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    let entries = table.get(kind).and_then(Value::as_array);
+    for entry in entries.into_iter().flatten().filter_map(Value::as_table) {
+        let path = entry
+            .get("path")
+            .and_then(Value::as_str)
+            .map(|path| path.replace('\\', "/"));
+        let named = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .map(|name| default_root(dir, folder, name));
+        out.extend(path.or(named));
+    }
+    if auto {
+        out.extend(discover(dir, folder));
+    }
+    out.into_iter().collect()
+}
+
+/// Returns where a named target lives by default: `folder/name/main.rs`
+/// when that exists, or else `folder/name.rs`.
+fn default_root(dir: &Path, folder: &str, name: &str) -> String {
+    let nested = format!("{folder}/{name}/main.rs");
+    if dir.join(&nested).is_file() {
+        nested
+    } else {
+        format!("{folder}/{name}.rs")
+    }
+}
+
+/// Finds `folder/*.rs` and `folder/*/main.rs`.
+fn discover(dir: &Path, folder: &str) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir.join(folder)) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if path.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(format!("{folder}/{name}"));
+        } else if path.join("main.rs").is_file() {
+            found.push(format!("{folder}/{name}/main.rs"));
+        }
+    }
+    found
 }
 
 impl ManifestFacts {
@@ -302,8 +371,6 @@ impl ManifestFacts {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
     fn write(dir: &Path, rel: &str, text: &str) {

@@ -8,11 +8,13 @@ use std::ops::Range;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use syn::token::Brace;
 use syn::{Attribute, Item, ItemMod};
 
 use crate::attrs;
 use crate::model::{FileId, ModId, Warning};
 use crate::source::SourceFile;
+use crate::typerefs::strip_raw;
 
 /// One module found by the walk.
 pub(crate) struct ModSource {
@@ -96,10 +98,6 @@ impl Walker<'_> {
         let id = self.tree.files.len();
         self.tree.files.push(file);
         let module = self.tree.modules.len();
-        let name = path
-            .last()
-            .map(|n| crate::typerefs::strip_raw(n))
-            .unwrap_or_default();
         match parsed {
             Ok(parsed) => {
                 self.tree.modules.push(ModSource {
@@ -112,7 +110,13 @@ impl Walker<'_> {
                     inline_line: None,
                     problem: None,
                 });
-                let dirs = Dirs::of_file(rel, &name, mod_rs);
+                let dirs = {
+                    let name = self.tree.modules[module]
+                        .path
+                        .last()
+                        .map_or("", |n| strip_raw(n));
+                    Dirs::of_file(rel, name, mod_rs)
+                };
                 self.chain.push(rel.to_owned());
                 self.children(module, &parsed.items, &dirs);
                 self.chain.pop();
@@ -146,11 +150,12 @@ impl Walker<'_> {
                 continue;
             }
             let mut path = self.tree.modules[module].path.clone();
-            path.push(m.ident.to_string());
+            let ident = m.ident.to_string();
             let decl = Some((module, index));
             let line = u32::try_from(m.mod_token.span.start().line).unwrap_or(0);
-            let name = crate::typerefs::strip_raw(&m.ident.to_string());
-            match self.resolve(m, &name, dirs) {
+            let body = self.resolve(m, strip_raw(&ident), dirs);
+            path.push(ident);
+            match body {
                 Body::Inline(inline, (brace, inner_items)) => {
                     let source = &self.tree.files[file];
                     let scope = source.end(brace.span.open())..source.start(brace.span.close());
@@ -215,8 +220,9 @@ impl Walker<'_> {
     /// Records the file a test-only module loads, and the files of the
     /// modules inside it, without parsing any of them into the tree.
     fn test_module(&mut self, m: &ItemMod, dirs: &Dirs) {
-        let name = crate::typerefs::strip_raw(&m.ident.to_string());
-        let Loaded { file: found, text } = match self.resolve(m, &name, dirs) {
+        let raw = m.ident.to_string();
+        let name = strip_raw(&raw);
+        let Loaded { file: found, text } = match self.resolve(m, name, dirs) {
             Body::Inline(inline, (_, items)) => {
                 self.test_children(items, &inline);
                 return;
@@ -232,7 +238,7 @@ impl Walker<'_> {
         let Ok(parsed) = syn::parse_file(&file.text) else {
             return;
         };
-        let dirs = Dirs::of_file(&found.rel, &name, found.mod_rs);
+        let dirs = Dirs::of_file(&found.rel, name, found.mod_rs);
         self.test_children(&parsed.items, &dirs);
     }
 
@@ -286,7 +292,7 @@ struct Loaded {
 /// Where a `mod` item's items live.
 enum Body<'m> {
     /// Written in braces: its children's directories, and the content.
-    Inline(Dirs, &'m (syn::token::Brace, Vec<Item>)),
+    Inline(Dirs, &'m (Brace, Vec<Item>)),
     /// Read from a file.
     File(Loaded),
     /// In no usable file: the warning to give, and the placeholder's problem.

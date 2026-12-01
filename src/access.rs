@@ -1,12 +1,138 @@
 //! Effective visibility: how far each module, declaration, and module value
 //! of a crate can be named from, through the modules around it and every
-//! re-export that names it.
+//! re-export that names it, and the stamps placed on shown nodes for HTML.
 
-use crate::analysis::AnalysisRun;
-use crate::analysis::items::{ItemId, ItemRef, is_value};
+use std::borrow::Cow;
+
+use crate::analysis::{AnalysisRun, ItemId, ItemRef, is_value};
 use crate::model::{Crate, DeclId, DeclKind, ItemKind, ModId, Text, ValueRef, Vis};
 use crate::surface::module_at;
 use crate::typerefs::strip_raw;
+
+/// How far one node reaches, stamped onto each shown node before attach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    /// 0 for `pub`, otherwise 1 plus the depth of the module that the
+    /// written visibility reaches, so wider visibilities sort first.
+    pub(crate) rank: usize,
+    /// The access in effect.
+    pub(crate) eff: Access,
+    /// The access in effect spelled from the node's own module, when it is
+    /// less than the written visibility gives.
+    pub(crate) reaches: Option<String>,
+}
+
+impl Stamp {
+    /// Returns the access a container's `reaches` note shows, if it shows
+    /// one, which its nodes that reach as far leave unsaid.
+    pub(crate) fn note(&self) -> Option<Access> {
+        self.reaches.as_ref().map(|_| self.eff)
+    }
+}
+
+/// The stamps of one crate's shown nodes, by the indexes collection gave.
+pub(crate) struct Stamps {
+    modules: Vec<Stamp>,
+    decls: Vec<Stamp>,
+    /// Each declaration's own members: fields and trait items.
+    members: Vec<Vec<Stamp>>,
+    /// Each impl's inherent members.
+    impls: Vec<Vec<Stamp>>,
+    /// Each module's items.
+    items: Vec<Vec<Stamp>>,
+}
+
+/// Returns the stamp of a node whose visibility `vis` is written in module
+/// `m` and whose access in effect is `eff`.
+fn stamp(krate: &Crate, vis: Vis, m: ModId, eff: Access) -> Stamp {
+    let given = written(krate, vis, m);
+    let rank = match given {
+        Access::World => 0,
+        Access::Within(w) => 1 + krate.modules[w].path.len(),
+    };
+    Stamp {
+        rank,
+        eff,
+        reaches: (eff != given).then(|| spell(krate, eff, m).into_owned()),
+    }
+}
+
+/// Returns the stamps of target `t`'s nodes.
+pub(crate) fn stamps(run: &AnalysisRun<'_>, t: usize) -> Stamps {
+    let krate = &run.krates[t];
+    let accesses = &run.accesses[t];
+    let eff = |item: ItemRef| {
+        run.access_of(ItemId { target: t, item })
+            .unwrap_or(Access::World)
+    };
+    let modules = (krate.modules.iter().enumerate())
+        .map(|(m, module)| {
+            let parent = module.parent.unwrap_or(0);
+            stamp(krate, module.vis, parent, accesses.modules[m])
+        })
+        .collect();
+    let decls = (krate.decls.iter().enumerate())
+        .map(|(d, decl)| stamp(krate, decl.vis, decl.module, accesses.decls[d]))
+        .collect();
+    let members = (krate.decls.iter().enumerate())
+        .map(|(d, decl)| {
+            (decl.members.iter().enumerate())
+                .map(|(k, member)| stamp(krate, member.vis, decl.module, eff(ItemRef::Own(d, k))))
+                .collect()
+        })
+        .collect();
+    let impls = (krate.impls.iter().enumerate())
+        .map(|(i, imp)| {
+            (imp.members.iter().enumerate())
+                .map(|(k, member)| {
+                    let reach = eff(ItemRef::Inherent(i, k));
+                    stamp(krate, member.vis, imp.module, reach)
+                })
+                .collect()
+        })
+        .collect();
+    let items = (krate.modules.iter().enumerate())
+        .map(|(m, module)| {
+            (module.items.iter().enumerate())
+                .map(|(k, item)| {
+                    let at = ValueRef { module: m, item: k };
+                    stamp(krate, item.vis, m, accesses.value(at))
+                })
+                .collect()
+        })
+        .collect();
+    Stamps {
+        modules,
+        decls,
+        members,
+        impls,
+        items,
+    }
+}
+
+/// Writes each stamp onto its node, before attach.
+pub(crate) fn apply_stamps(krate: &mut Crate, stamps: Stamps) {
+    for (module, stamp) in krate.modules.iter_mut().zip(stamps.modules) {
+        module.access = Some(stamp);
+    }
+    let decls = krate.decls.iter_mut().zip(stamps.decls);
+    for ((decl, stamp), members) in decls.zip(stamps.members) {
+        decl.meta.access = Some(stamp);
+        for (member, stamp) in decl.members.iter_mut().zip(members) {
+            member.meta.access = Some(stamp);
+        }
+    }
+    for (imp, members) in krate.impls.iter_mut().zip(stamps.impls) {
+        for (member, stamp) in imp.members.iter_mut().zip(members) {
+            member.meta.access = Some(stamp);
+        }
+    }
+    for (module, items) in krate.modules.iter_mut().zip(stamps.items) {
+        for (item, stamp) in module.items.iter_mut().zip(items) {
+            item.meta.access = Some(stamp);
+        }
+    }
+}
 
 /// Where a node can be named from: anywhere, or only inside one module and
 /// the modules below it.
@@ -107,26 +233,32 @@ pub(crate) fn join(krate: &Crate, a: Access, b: Access) -> Access {
 /// node of module `from`: `pub`, `pub(crate)`, `pub(self)` for `from`
 /// itself, `pub(super)` for its parent, and `pub(in crate::path)` for any
 /// other module.
-pub(crate) fn spell(krate: &Crate, access: Access, from: ModId) -> String {
+pub(crate) fn spell(krate: &Crate, access: Access, from: ModId) -> Cow<'static, str> {
     match access {
-        Access::World => "pub".to_owned(),
-        Access::Within(0) => "pub(crate)".to_owned(),
-        Access::Within(m) if m == from => "pub(self)".to_owned(),
-        Access::Within(m) if krate.parent_module(from) == Some(m) => "pub(super)".to_owned(),
-        Access::Within(m) => format!("pub(in crate::{})", krate.modules[m].path.join("::")),
+        Access::World => Cow::Borrowed("pub"),
+        Access::Within(0) => Cow::Borrowed("pub(crate)"),
+        Access::Within(m) if m == from => Cow::Borrowed("pub(self)"),
+        Access::Within(m) if krate.parent_module(from) == Some(m) => Cow::Borrowed("pub(super)"),
+        Access::Within(m) => Cow::Owned(format!(
+            "pub(in crate::{})",
+            krate.modules[m].path.join("::")
+        )),
     }
 }
 
 /// Spells a visibility from its kind, the same wherever it is written:
 /// `pub`, `pub(crate)`, `pub(super)`, `pub(in crate::path)`, and
 /// `pub(self)` for no keyword.
-pub(crate) fn spelled(krate: &Crate, vis: Vis) -> String {
+pub(crate) fn spelled(krate: &Crate, vis: Vis) -> Cow<'static, str> {
     match vis {
-        Vis::Public => "pub".to_owned(),
-        Vis::Crate => "pub(crate)".to_owned(),
-        Vis::Super => "pub(super)".to_owned(),
-        Vis::In(m) => format!("pub(in crate::{})", krate.modules[m].path.join("::")),
-        Vis::Private => "pub(self)".to_owned(),
+        Vis::Public => Cow::Borrowed("pub"),
+        Vis::Crate => Cow::Borrowed("pub(crate)"),
+        Vis::Super => Cow::Borrowed("pub(super)"),
+        Vis::In(m) => Cow::Owned(format!(
+            "pub(in crate::{})",
+            krate.modules[m].path.join("::")
+        )),
+        Vis::Private => Cow::Borrowed("pub(self)"),
     }
 }
 
@@ -195,11 +327,11 @@ impl AnalysisRun<'_> {
 /// the same way, so no node is ever wider than it is written.
 pub(crate) fn accesses(krate: &Crate) -> Accesses {
     let mut walk = Walk::new(krate);
-    walk.slots.modules[0] = Some(Access::World);
+    walk.modules[0] = Some(Access::World);
     loop {
         walk.changed = false;
         for m in 0..krate.modules.len() {
-            if let Some(here) = walk.slots.modules[m] {
+            if let Some(here) = walk.modules[m] {
                 walk.visit(m, here);
             }
         }
@@ -228,13 +360,6 @@ enum Slot {
     Value(ValueRef),
 }
 
-/// The accesses found so far; `None` for a node no path reached yet.
-struct Slots {
-    modules: Vec<Option<Access>>,
-    decls: Vec<Option<Access>>,
-    values: Vec<Vec<Option<Access>>>,
-}
-
 /// The fixed-point walk over a crate's modules and re-exports.
 struct Walk<'a> {
     krate: &'a Crate,
@@ -242,7 +367,10 @@ struct Walk<'a> {
     children: Vec<Vec<ModId>>,
     /// The declarations of each module.
     decls_of: Vec<Vec<DeclId>>,
-    slots: Slots,
+    /// The accesses found so far; `None` for a node no path reached yet.
+    modules: Vec<Option<Access>>,
+    decls: Vec<Option<Access>>,
+    values: Vec<Vec<Option<Access>>>,
     changed: bool,
 }
 
@@ -266,13 +394,11 @@ impl<'a> Walk<'a> {
             krate,
             children,
             decls_of,
-            slots: Slots {
-                modules: vec![None; n],
-                decls: vec![None; krate.decls.len()],
-                values: (krate.modules.iter())
-                    .map(|module| vec![None; module.items.len()])
-                    .collect(),
-            },
+            modules: vec![None; n],
+            decls: vec![None; krate.decls.len()],
+            values: (krate.modules.iter())
+                .map(|module| vec![None; module.items.len()])
+                .collect(),
             changed: false,
         }
     }
@@ -373,9 +499,9 @@ impl<'a> Walk<'a> {
         };
         let krate = self.krate;
         let cell = match slot {
-            Slot::Module(m) => &mut self.slots.modules[m],
-            Slot::Decl(d) => &mut self.slots.decls[d],
-            Slot::Value(at) => &mut self.slots.values[at.module][at.item],
+            Slot::Module(m) => &mut self.modules[m],
+            Slot::Decl(d) => &mut self.decls[d],
+            Slot::Value(at) => &mut self.values[at.module][at.item],
         };
         let next = cell.map_or(access, |old| join(krate, old, access));
         if *cell != Some(next) {
@@ -389,13 +515,13 @@ impl<'a> Walk<'a> {
     fn finish(self) -> Accesses {
         let krate = self.krate;
         Accesses {
-            modules: (self.slots.modules.into_iter().enumerate())
+            modules: (self.modules.into_iter().enumerate())
                 .map(|(m, access)| access.unwrap_or(Access::Within(m)))
                 .collect(),
-            decls: (self.slots.decls.into_iter().enumerate())
+            decls: (self.decls.into_iter().enumerate())
                 .map(|(d, access)| access.unwrap_or(Access::Within(krate.decls[d].module)))
                 .collect(),
-            values: (self.slots.values.into_iter().enumerate())
+            values: (self.values.into_iter().enumerate())
                 .map(|(m, items)| {
                     let own = Access::Within(m);
                     items.into_iter().map(|a| a.unwrap_or(own)).collect()
@@ -413,7 +539,7 @@ fn target(krate: &Crate, m: ModId, text: &Text) -> Option<Target> {
         let shown = text.visible(&krate.refs);
         let path = shown.strip_suffix("::*")?;
         let global = path.starts_with("::");
-        let segments: Vec<String> = (path.trim_start_matches("::").split("::"))
+        let segments: Vec<&str> = (path.trim_start_matches("::").split("::"))
             .map(strip_raw)
             .collect();
         return module_at(krate, m, &segments, global).map(Target::Glob);

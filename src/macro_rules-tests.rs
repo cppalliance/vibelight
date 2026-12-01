@@ -5,8 +5,20 @@
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::{Expr, Fields, ImplItem, Item, Member, Pat, Stmt};
 
-use crate::macro_rules::{Budget, Failure, MacroRules, expand_items};
+use self::Reject::{NoRule, Unsupported};
+use super::{Budget, Failure, Failure as F, MacroRules, expand_items};
 use crate::macros::path_text;
+
+/// Expected failure class for a rejected macro invocation.
+#[derive(Clone, Copy)]
+pub(super) enum Reject {
+    NoRule,
+    Unsupported(&'static str),
+}
+
+pub(super) type ExpandRow = (&'static str, &'static str, &'static str, &'static str);
+pub(super) type RejectRow = (&'static str, &'static str, &'static str, Reject);
+type FailureRow = (&'static str, fn() -> Failure, &'static str);
 
 /// The `events!` macro of runvil's `event.rs`, copied verbatim.
 const EVENTS: &str = r#"macro_rules! events {
@@ -87,10 +99,171 @@ const FIELDS: &str = "macro_rules! fields {
     ($name:ident { $($field:ident)* }) => { fields!(@inner $name [] $($field)*); };
 }";
 
+const FRAGMENT_CASES: &[(&str, &str)] = &[
+    ("block", "{ let a = 1; a }"),
+    ("expr", "a + b * 2"),
+    ("expr_2021", "f(x, y)?"),
+    ("ident", "name"),
+    ("item", "pub struct Point { x: u8 }"),
+    ("lifetime", "'a"),
+    ("literal", "-1.5"),
+    ("meta", "serde(rename = \"kind\")"),
+    ("pat", "Some(1 | 2) | None"),
+    ("pat_param", "(first, ..)"),
+    ("path", "std::vec::Vec<u8>"),
+    ("stmt", "let x = y"),
+    ("tt", "[a, b]"),
+    ("ty", "&'a mut [Option<u8>]"),
+    ("vis", "pub(crate)"),
+];
+
+const COMMA_SEP: &str = "($($x:ident),* $(,)?) => { $(struct $x;)* };";
+const PLUS_REP: &str = "($($x:ident)+) => { $(struct $x;)+ };";
+const MAYBE_REP: &str = "($($x:ident)?) => { $(struct $x;)? };";
+const FIRST_RULE: &str = "(special) => { struct First; }; ($x:ident) => { struct Second; }; ($x:ident) => { struct Third; };";
+const ARROW_PATH: &str = "($a:ident => $b:ident :: $c:ident) => { use $b::$c as $a; };";
+const PARALLEL: &str = "($($a:ident)* ; $($b:ident)*) => { $(const $a: u8 = $b;)* };";
+const SKIP_BAD: &str = "(a) => { struct A; }; (b) => { ${count(x)} }; ($x:block2) => {};";
+
+const EXPAND_CASES: &[ExpandRow] = &[
+    (
+        "comma list",
+        COMMA_SEP,
+        "A, B, C",
+        "struct A; struct B; struct C;",
+    ),
+    ("comma trail", COMMA_SEP, "A, B,", "struct A; struct B;"),
+    ("comma empty", COMMA_SEP, "", ""),
+    (
+        "bar sep",
+        "($($x:ident)|*) => { enum E { $($x),* } };",
+        "A | B | C",
+        "enum E { A, B, C }",
+    ),
+    ("plus rep", PLUS_REP, "A B", "struct A; struct B;"),
+    ("maybe 0", MAYBE_REP, "", ""),
+    ("maybe 1", MAYBE_REP, "A", "struct A;"),
+    (
+        "empty vis",
+        "($v:vis fn) => { $v struct S; };",
+        "fn",
+        "struct S;",
+    ),
+    (
+        "bool lit",
+        "($l:literal) => { const B: bool = $l; };",
+        "true",
+        "const B: bool = true;",
+    ),
+    ("first exact", FIRST_RULE, "special", "struct First;"),
+    ("first ident", FIRST_RULE, "other", "struct Second;"),
+    ("$crate", "() => { use $crate::x; };", "", "use crate::x;"),
+    (
+        "$crate rep",
+        "($($x:ident),*) => { $(use $crate::$x;)* };",
+        "a, b",
+        "use crate::a; use crate::b;",
+    ),
+    (
+        "arrow path",
+        ARROW_PATH,
+        "short => std::mem",
+        "use std::mem as short;",
+    ),
+    (
+        "nested reps",
+        "($k:ident: $($n:ident { $($f:ident),* });*) => { $(struct $n { $($f: $k),* })* };",
+        "u8: A { x, y }; B {}",
+        "struct A { x: u8, y: u8 } struct B {}",
+    ),
+    (
+        "parallel",
+        PARALLEL,
+        "x y ; z w",
+        "const x: u8 = z; const y: u8 = w;",
+    ),
+    (
+        "tt compound",
+        "($op:tt $lt:tt $r:tt) => { fn f<$lt>(a: &$lt mut u8) { *a $op 1; } };",
+        "+= 'a ..=",
+        "fn f<'a>(a: &'a mut u8) { *a += 1; }",
+    ),
+    ("skip bad arm", SKIP_BAD, "a", "struct A;"),
+    (
+        "items past brace",
+        "($($item:item)*) => { $(#[cfg(unix)] $item)* };",
+        "const P: Point = Point { x: 1 }; fn f() -> u8 { 1 } struct S;",
+        "#[cfg(unix)] const P: Point = Point { x: 1 }; #[cfg(unix)] fn f() -> u8 { 1 } #[cfg(unix)] struct S;",
+    ),
+    (
+        "exprs past comma",
+        "($($e:expr),*) => { const A: () = ($($e,)*); };",
+        "f::<u8, u16>(), |a, b| a, x < y",
+        "const A: () = (f::<u8, u16>(), |a, b| a, x < y,);",
+    ),
+];
+
+const REJECT_CASES: &[RejectRow] = &[
+    ("ident _", "($i:ident) => {};", "_", NoRule),
+    ("comma sep", COMMA_SEP, "A B", NoRule),
+    ("plus empty", PLUS_REP, "", NoRule),
+    ("maybe two", MAYBE_REP, "A B", NoRule),
+    (
+        "maybe sep",
+        "($($x:ident),?) => { $(struct $x;)? };",
+        "A",
+        Unsupported("separator"),
+    ),
+    ("first miss", FIRST_RULE, "1", NoRule),
+    ("split arrow", ARROW_PATH, "short = > std::mem", NoRule),
+    ("split path", ARROW_PATH, "short => std: :mem", NoRule),
+    ("unequal reps", PARALLEL, "x y ; z", Unsupported("repeats")),
+    (
+        "no rep var",
+        "($x:ident) => { $(struct $x;)* };",
+        "A",
+        Unsupported("no metavariable"),
+    ),
+    (
+        "shallow var",
+        "($($x:ident)*) => { struct $x; };",
+        "A",
+        Unsupported("shallower"),
+    ),
+    ("metavar expr", SKIP_BAD, "b", Unsupported("${...}")),
+    ("unknown kind", SKIP_BAD, "c", Unsupported("block2")),
+];
+
+const FAILURE_TEXTS: &[FailureRow] = &[
+    (
+        "unsupported",
+        || F::Unsupported("a reason".into()),
+        "unsupported: a reason",
+    ),
+    ("no rule", || F::NoRuleMatched, "no rule matched"),
+    ("step limit", || F::StepLimit, "the step limit was reached"),
+    (
+        "depth limit",
+        || F::DepthLimit,
+        "the depth limit was reached",
+    ),
+    ("too large", || F::TooLarge, "the expansion is too large"),
+    (
+        "not items",
+        || F::NotItems("expected item".into()),
+        "the expansion is not items: expected item",
+    ),
+];
+
 /// Parses a `macro_rules!` definition from its source.
-pub(crate) fn rules(source: &str) -> MacroRules {
+fn rules(source: &str) -> MacroRules {
     let definition: syn::ItemMacro = syn::parse_str(source).unwrap();
     MacroRules::parse(&definition.mac.tokens).unwrap()
+}
+
+/// Parses the body inside `macro_rules! m { <body> }`.
+pub(super) fn parse_rules(body: &str) -> MacroRules {
+    MacroRules::parse(&tokens(body)).unwrap()
 }
 
 /// Lexes source into tokens.
@@ -99,15 +272,34 @@ fn tokens(source: &str) -> TokenStream {
 }
 
 /// Applies `rules` to the tokens of `input` with a fresh budget.
-pub(crate) fn apply(rules: &MacroRules, input: &str) -> Result<TokenStream, Failure> {
+pub(super) fn apply(rules: &MacroRules, input: &str) -> Result<TokenStream, Failure> {
     rules.apply(&tokens(input), &mut Budget::new())
 }
 
-/// Asserts that `rules` turn `input` into the tokens of `expected`, spacing
-/// aside.
-pub(crate) fn expands(rules: &MacroRules, input: &str, expected: &str) {
-    let output = apply(rules, input).unwrap();
-    assert_eq!(words(output), words(tokens(expected)), "{input}");
+/// Asserts that each `(label, body, input, expected)` row expands to valid
+/// items matching `expected` tokens.
+pub(super) fn assert_expand_cases(rows: &[ExpandRow]) {
+    for &(label, body, input, expected) in rows {
+        let output = apply(&parse_rules(body), input)
+            .unwrap_or_else(|err| panic!("{label}: unexpected failure {err}"));
+        assert_eq!(words(output.clone()), words(tokens(expected)), "{label}");
+        assert!(
+            syn::parse2::<syn::File>(output).is_ok(),
+            "{label}: output keeps valid item syntax and token spacing"
+        );
+    }
+}
+
+/// Asserts that each `(label, body, input, expected)` row fails with `expected`.
+pub(super) fn assert_reject_cases(rows: &[RejectRow]) {
+    for &(label, body, input, expected) in rows {
+        match (expected, apply(&parse_rules(body), input).err()) {
+            (NoRule, Some(Failure::NoRuleMatched)) => {}
+            (Unsupported(needle), Some(Failure::Unsupported(reason)))
+                if reason.contains(needle) => {}
+            (_, got) => panic!("{label}: unexpected result {got:?}"),
+        }
+    }
 }
 
 /// Returns the text of each token, with each group's delimiters around its
@@ -232,68 +424,26 @@ fn the_events_macro_stamps_the_coordinates_on_every_variant() {
 
 #[test]
 fn every_fragment_kind_matches_a_typical_input() {
-    let cases = [
-        ("block", "{ let a = 1; a }"),
-        ("expr", "a + b * 2"),
-        ("expr_2021", "f(x, y)?"),
-        ("ident", "name"),
-        ("item", "pub struct Point { x: u8 }"),
-        ("lifetime", "'a"),
-        ("literal", "-1.5"),
-        ("meta", "serde(rename = \"kind\")"),
-        ("pat", "Some(1 | 2) | None"),
-        ("pat_param", "(first, ..)"),
-        ("path", "std::vec::Vec<u8>"),
-        ("stmt", "let x = y"),
-        ("tt", "[a, b]"),
-        ("ty", "&'a mut [Option<u8>]"),
-        ("vis", "pub(crate)"),
-    ];
-    for (kind, input) in cases {
-        let rules = rules(&format!(
-            "macro_rules! m {{ ($x:{kind} , end) => {{ $x }}; }}"
-        ));
-        let output = apply(&rules, &format!("{input} , end")).unwrap();
+    for &(kind, input) in FRAGMENT_CASES {
+        let parsed = parse_rules(&format!("($x:{kind} , end) => {{ $x }};"));
+        let output = apply(&parsed, &format!("{input} , end")).unwrap();
         let trees: Vec<TokenTree> = output.clone().into_iter().collect();
         let invisible = matches!(trees.as_slice(),
             [TokenTree::Group(group)] if group.delimiter() == Delimiter::None);
         assert_eq!(invisible, kind.starts_with("expr"), "{kind}");
         assert_eq!(words(output), words(tokens(input)), "{kind}");
     }
-    let vis = rules("macro_rules! m { ($v:vis fn) => { $v struct S; }; }");
-    expands(&vis, "fn", "struct S;");
-    let ident = rules("macro_rules! m { ($i:ident) => {}; }");
-    assert_eq!(apply(&ident, "_").err(), Some(Failure::NoRuleMatched));
-    let literal = rules("macro_rules! m { ($l:literal) => { const B: bool = $l; }; }");
-    expands(&literal, "true", "const B: bool = true;");
 }
 
 #[test]
-fn separators_split_repetitions_and_plus_needs_one_iteration() {
-    let commas = rules("macro_rules! m { ($($x:ident),* $(,)?) => { $(struct $x;)* }; }");
-    expands(&commas, "A, B, C", "struct A; struct B; struct C;");
-    expands(&commas, "A, B,", "struct A; struct B;");
-    expands(&commas, "", "");
-    assert_eq!(apply(&commas, "A B").err(), Some(Failure::NoRuleMatched));
-    let bars = rules("macro_rules! m { ($($x:ident)|*) => { enum E { $($x),* } }; }");
-    expands(&bars, "A | B | C", "enum E { A, B, C }");
-    let plus = rules("macro_rules! m { ($($x:ident)+) => { $(struct $x;)+ }; }");
-    expands(&plus, "A B", "struct A; struct B;");
-    assert_eq!(apply(&plus, "").err(), Some(Failure::NoRuleMatched));
+fn macro_rules_expand_as_expected() {
+    assert_expand_cases(EXPAND_CASES);
 }
 
 #[test]
-fn the_first_matching_rule_wins() {
-    let rules = rules(
-        "macro_rules! m {
-            (special) => { struct First; };
-            ($x:ident) => { struct Second; };
-            ($x:ident) => { struct Third; };
-        }",
-    );
-    expands(&rules, "special", "struct First;");
-    expands(&rules, "other", "struct Second;");
-    assert_eq!(apply(&rules, "1").err(), Some(Failure::NoRuleMatched));
+fn rejected_macro_rules_return_expected_failures() {
+    assert_reject_cases(REJECT_CASES);
+    assert!(MacroRules::parse(&tokens("(a) => {} junk")).is_err());
 }
 
 #[test]
@@ -310,13 +460,11 @@ fn a_recursive_macro_with_inner_rules_expands_through_the_lookup() {
 
 #[test]
 fn a_macro_that_invokes_itself_forever_stops_at_the_depth_limit() {
-    let forever = rules("macro_rules! forever { () => { forever! {} }; }");
+    let forever = parse_rules("() => { forever! {} };");
     let lookup = |path: &syn::Path| path.is_ident("forever").then_some(&forever);
     let found = expand_items(&forever, &TokenStream::new(), &lookup).err();
     assert_eq!(found, Some(Failure::DepthLimit));
-    let munch = rules(
-        "macro_rules! munch { () => {}; ($first:tt $($rest:tt)*) => { munch! { $($rest)* } }; }",
-    );
+    let munch = parse_rules("() => {}; ($first:tt $($rest:tt)*) => { munch! { $($rest)* } };");
     let lookup = |path: &syn::Path| path.is_ident("munch").then_some(&munch);
     let nested = |depth: usize| expand_items(&munch, &tokens(&"x ".repeat(depth - 1)), &lookup);
     assert!(nested(128).is_ok(), "128 nested expansions are allowed");
@@ -324,82 +472,9 @@ fn a_macro_that_invokes_itself_forever_stops_at_the_depth_limit() {
 }
 
 #[test]
-fn dollar_crate_becomes_crate() {
-    let rules = rules("macro_rules! m { () => { use $crate::x; }; }");
-    expands(&rules, "", "use crate::x;");
-}
-
-#[test]
-fn fat_arrows_and_path_separators_match_only_when_joined() {
-    let rules =
-        rules("macro_rules! m { ($a:ident => $b:ident :: $c:ident) => { use $b::$c as $a; }; }");
-    expands(&rules, "short => std::mem", "use std::mem as short;");
-    let output = apply(&rules, "short => std::mem").unwrap();
-    assert!(
-        syn::parse2::<syn::ItemUse>(output).is_ok(),
-        "`::` stays joined"
-    );
-    assert_eq!(
-        apply(&rules, "short = > std::mem").err(),
-        Some(Failure::NoRuleMatched)
-    );
-    assert_eq!(
-        apply(&rules, "short => std: :mem").err(),
-        Some(Failure::NoRuleMatched)
-    );
-}
-
-#[test]
-fn nested_repetitions_capture_sequences_of_sequences() {
-    let rules = rules(
-        "macro_rules! m {
-            ($kind:ident: $($name:ident { $($field:ident),* });*) => {
-                $(struct $name { $($field: $kind),* })*
-            };
-        }",
-    );
-    let expected = "struct A { x: u8, y: u8 } struct B {}";
-    expands(&rules, "u8: A { x, y }; B {}", expected);
-}
-
-#[test]
-fn repetitions_need_metavariables_that_repeat_alike() {
-    let pairs =
-        rules("macro_rules! m { ($($a:ident)* ; $($b:ident)*) => { $(const $a: u8 = $b;)* }; }");
-    expands(&pairs, "x y ; z w", "const x: u8 = z; const y: u8 = w;");
-    assert!(matches!(
-        apply(&pairs, "x y ; z").err(),
-        Some(Failure::Unsupported(_))
-    ));
-    let none = rules("macro_rules! m { ($x:ident) => { $(struct $x;)* }; }");
-    assert!(matches!(
-        apply(&none, "A").err(),
-        Some(Failure::Unsupported(_))
-    ));
-    let shallow = rules("macro_rules! m { ($($x:ident)*) => { struct $x; }; }");
-    assert!(matches!(
-        apply(&shallow, "A").err(),
-        Some(Failure::Unsupported(_))
-    ));
-}
-
-#[test]
-fn a_tt_takes_a_whole_compound_operator_or_lifetime() {
-    let rules = rules(
-        "macro_rules! m {
-            ($op:tt $lt:tt $range:tt) => { fn f<$lt>(a: &$lt mut u8) { *a $op 1; } };
-        }",
-    );
-    expands(&rules, "+= 'a ..=", "fn f<'a>(a: &'a mut u8) { *a += 1; }");
-}
-
-#[test]
 fn definitions_and_unresolved_invocations_stay_items() {
-    let rules = rules(
-        "macro_rules! make {
-            ($name:ident) => { macro_rules! $name { ($x:expr) => { $x }; } other! {} };
-        }",
-    );
+    let rules =
+        parse_rules("($name:ident) => { macro_rules! $name { ($x:expr) => { $x }; } other! {} };");
     let lookup = |path: &syn::Path| {
         (path.is_ident("make") || path.is_ident("macro_rules")).then_some(&rules)
     };
@@ -415,77 +490,35 @@ fn definitions_and_unresolved_invocations_stay_items() {
     );
     assert_eq!(path_text(&other.mac.path), "other");
     let inner = MacroRules::parse(&definition.mac.tokens).unwrap();
-    expands(&inner, "1 + 2", "1 + 2");
+    assert_eq!(
+        words(apply(&inner, "1 + 2").unwrap()),
+        words(tokens("1 + 2"))
+    );
 }
 
 #[test]
 fn runaway_expansions_stop_at_the_budget_and_non_items_fail() {
-    let dup = rules("macro_rules! dup { ($($t:tt)*) => { dup! { $($t)* $($t)* } }; }");
+    let dup = parse_rules("($($t:tt)*) => { dup! { $($t)* $($t)* } };");
     let lookup = |path: &syn::Path| path.is_ident("dup").then_some(&dup);
-    let found = expand_items(&dup, &tokens("a"), &lookup).err();
-    assert_eq!(found, Some(Failure::TooLarge));
-    let slow = rules("macro_rules! slow { ($($a:tt)* $($b:tt)* $($c:tt)* !) => {}; }");
+    assert_eq!(
+        expand_items(&dup, &tokens("a"), &lookup).err(),
+        Some(Failure::TooLarge)
+    );
+    let slow = parse_rules("($($a:tt)* $($b:tt)* $($c:tt)* !) => {};");
     assert_eq!(
         apply(&slow, &"x ".repeat(300)).err(),
         Some(Failure::StepLimit)
     );
-    let sum = rules("macro_rules! sum { () => { 1 + 1 }; }");
-    let found = expand_items(&sum, &TokenStream::new(), &|_| None).err();
-    assert!(matches!(found, Some(Failure::NotItems(_))));
-}
-
-#[test]
-fn an_unsupported_rule_fails_only_the_expansions_that_reach_it() {
-    let rules = rules(
-        "macro_rules! m {
-            (a) => { struct A; };
-            (b) => { ${count(x)} };
-            ($x:block2) => {};
-        }",
-    );
-    expands(&rules, "a", "struct A;");
+    let sum = parse_rules("() => { 1 + 1 };");
     assert!(matches!(
-        apply(&rules, "b").err(),
-        Some(Failure::Unsupported(_))
+        expand_items(&sum, &TokenStream::new(), &|_| None).err(),
+        Some(Failure::NotItems(_))
     ));
-    assert!(matches!(
-        apply(&rules, "c").err(),
-        Some(Failure::Unsupported(_))
-    ));
-    assert!(MacroRules::parse(&tokens("(a) => {} junk")).is_err());
-}
-
-#[test]
-fn fragments_that_reach_past_a_comma_or_brace_still_parse_whole() {
-    let items = rules("macro_rules! m { ($($item:item)*) => { $(#[cfg(unix)] $item)* }; }");
-    let input = "const P: Point = Point { x: 1 }; fn f() -> u8 { 1 } struct S;";
-    let found = expand_items(&items, &tokens(input), &|_| None).unwrap();
-    assert!(matches!(
-        found.as_slice(),
-        [Item::Const(_), Item::Fn(_), Item::Struct(_)]
-    ));
-    let exprs = rules("macro_rules! m { ($($e:expr),*) => { const A: () = ($($e,)*); }; }");
-    let expected = "const A: () = (f::<u8, u16>(), |a, b| a, x < y,);";
-    expands(&exprs, "f::<u8, u16>(), |a, b| a, x < y", expected);
 }
 
 #[test]
 fn failures_read_as_short_lowercase_reasons() {
-    let cases = [
-        (
-            Failure::Unsupported("a reason".to_owned()),
-            "unsupported: a reason",
-        ),
-        (Failure::NoRuleMatched, "no rule matched"),
-        (Failure::StepLimit, "the step limit was reached"),
-        (Failure::DepthLimit, "the depth limit was reached"),
-        (Failure::TooLarge, "the expansion is too large"),
-        (
-            Failure::NotItems("expected item".to_owned()),
-            "the expansion is not items: expected item",
-        ),
-    ];
-    for (failure, text) in cases {
-        assert_eq!(failure.to_string(), text);
+    for &(label, build, text) in FAILURE_TEXTS {
+        assert_eq!(build().to_string(), text, "{label}");
     }
 }

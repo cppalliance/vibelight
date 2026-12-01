@@ -58,9 +58,15 @@ pub(crate) fn walk(krate: &Crate) -> Vec<Entry> {
         stack: Vec::new(),
         inherited: false,
     };
-    walk.module(0, &[]);
+    let mut prefix = Vec::new();
+    walk.module(0, &mut prefix);
     for (name, m) in &krate.exported_macros {
-        walk.push(&[], name, Kind::Macro(*m), krate.modules[*m].test_support);
+        walk.push(
+            &prefix,
+            name,
+            Kind::Macro(*m),
+            krate.modules[*m].test_support,
+        );
     }
     let mut out = walk.out;
     out.sort_by(|a, b| path_order(&a.path, &b.path).then(a.kind.cmp(&b.kind)));
@@ -80,7 +86,7 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     /// Adds what module `m` makes public, each path starting with `prefix`.
-    fn module(&mut self, m: ModId, prefix: &[String]) {
+    fn module(&mut self, m: ModId, prefix: &mut Vec<String>) {
         if self.stack.contains(&m) {
             return;
         }
@@ -95,14 +101,12 @@ impl Walk<'_> {
         }
         for child in children(krate, m) {
             if krate.modules[child].vis == Vis::Public {
-                let name = krate.modules[child]
-                    .path
-                    .last()
-                    .cloned()
-                    .unwrap_or_default();
+                let name = krate.modules[child].path.last().map_or("", String::as_str);
                 let support = krate.modules[child].test_support;
-                self.push(prefix, &name, Kind::Module(child), support);
-                self.module(child, &joined(prefix, &name));
+                self.push(prefix, name, Kind::Module(child), support);
+                prefix.push(name.to_owned());
+                self.module(child, prefix);
+                prefix.pop();
             }
         }
         for (k, item) in krate.modules[m].items.iter().enumerate() {
@@ -136,7 +140,14 @@ impl Walk<'_> {
     /// walks a re-exported module under that name. A glob adds the target
     /// module's public items under `prefix` itself. An entry is test
     /// support when the re-export is or when what it names is.
-    fn reexport(&mut self, m: ModId, prefix: &[String], name: &str, text: &Text, support: bool) {
+    fn reexport(
+        &mut self,
+        m: ModId,
+        prefix: &mut Vec<String>,
+        name: &str,
+        text: &Text,
+        support: bool,
+    ) {
         let krate = self.krate;
         let Some(id) = text.0.iter().find_map(|seg| match seg {
             Seg::Ref(id) => Some(*id),
@@ -169,7 +180,9 @@ impl Walk<'_> {
                 self.push(prefix, name, Kind::Module(target), support);
                 let outer = self.inherited;
                 self.inherited |= support;
-                self.module(target, &joined(prefix, name));
+                prefix.push(name.to_owned());
+                self.module(target, prefix);
+                prefix.pop();
                 self.inherited = outer;
             }
             Some(Found::Function(at, own)) => {
@@ -189,10 +202,10 @@ impl Walk<'_> {
 
     /// Adds the public items of the module a glob such as `inner::*` names,
     /// or the glob itself, unlinked, when it names no module of the crate.
-    fn glob(&mut self, m: ModId, prefix: &[String], written: &str) {
+    fn glob(&mut self, m: ModId, prefix: &mut Vec<String>, written: &str) {
         let path = written.strip_suffix("::*").unwrap_or(written);
         let global = path.starts_with("::");
-        let segments: Vec<String> = path
+        let segments: Vec<&str> = path
             .trim_start_matches("::")
             .split("::")
             .map(strip_raw)
@@ -204,18 +217,15 @@ impl Walk<'_> {
     }
 
     fn push(&mut self, prefix: &[String], name: &str, kind: Kind, support: bool) {
+        let mut path = Vec::with_capacity(prefix.len() + 1);
+        path.extend(prefix.iter().cloned());
+        path.push(name.to_owned());
         self.out.push(Entry {
-            path: joined(prefix, name),
+            path,
             kind,
             test_support: self.inherited || support,
         });
     }
-}
-
-fn joined(prefix: &[String], name: &str) -> Vec<String> {
-    let mut path = prefix.to_vec();
-    path.push(name.to_owned());
-    path
 }
 
 /// Returns the modules directly inside module `m`.
@@ -231,10 +241,10 @@ fn children(krate: &Crate, m: ModId) -> Vec<ModId> {
 
 /// Returns the module a `use` path written in module `from` names, through
 /// `crate`, `self`, `super`, and child modules.
-pub(crate) fn module_at(
+pub(crate) fn module_at<S: AsRef<str>>(
     krate: &Crate,
     from: ModId,
-    path: &[String],
+    path: &[S],
     global: bool,
 ) -> Option<ModId> {
     if global {
@@ -242,13 +252,20 @@ pub(crate) fn module_at(
     }
     let mut at = from;
     for (index, segment) in path.iter().enumerate() {
-        at = match segment.as_str() {
+        at = match segment.as_ref() {
             "crate" if index == 0 => 0,
             "self" if index == 0 => at,
             "super" => krate.parent_module(at)?,
-            name => *children(krate, at).iter().find(|&&c| {
-                krate.modules[c].path.last().map(|s| strip_raw(s)) == Some(strip_raw(name))
-            })?,
+            name => {
+                let parent = &krate.modules[at].path;
+                let wanted = strip_raw(name);
+                (0..krate.modules.len()).find(|&c| {
+                    let path = &krate.modules[c].path;
+                    path.len() == parent.len() + 1
+                        && path.starts_with(parent)
+                        && path.last().is_some_and(|s| strip_raw(s) == wanted)
+                })?
+            }
         };
     }
     Some(at)
@@ -271,10 +288,10 @@ fn lookup(
     let (name, parent) = path.split_last()?;
     let m = module_at(krate, from, parent, global)?;
     let name = strip_raw(name);
-    if seen.contains(&(m, name.clone())) {
+    if seen.iter().any(|(mod_id, n)| *mod_id == m && n == name) {
         return None;
     }
-    seen.push((m, name.clone()));
+    seen.push((m, name.to_owned()));
     if let Some(d) = (0..krate.decls.len())
         .find(|&d| krate.decls[d].module == m && strip_raw(&krate.decls[d].name) == name)
     {

@@ -8,6 +8,7 @@
 //! other file is left alone. Vibelight's own folder also gets a
 //! `.gitignore`, so no outline is ever committed.
 
+use std::array;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -15,8 +16,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::config::Plan;
 use crate::index;
-use crate::settings::Plan;
 use crate::stamp;
 
 /// The `.gitignore` of vibelight's own folder: the outlines and the index,
@@ -144,13 +145,12 @@ fn is_outline(path: &Path) -> bool {
         return false;
     };
     let mut reader = BufReader::new(file);
-    let mut head = Vec::new();
-    for _ in 0..3 {
-        let mut line = String::new();
-        if reader.read_line(&mut line).is_err() {
+    let mut head: [String; 3] = array::from_fn(|_| String::new());
+    for line in &mut head {
+        if reader.read_line(line).is_err() {
             return false;
         }
-        head.push(line.trim_end().to_owned());
+        line.truncate(line.trim_end().len());
     }
     let stamped = stamp::is_line(&head[0]);
     (stamped && head[0].starts_with('*') && head[1].starts_with(HEADER))

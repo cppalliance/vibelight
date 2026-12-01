@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, absolute};
 
 use anyhow::{Context, Result, bail};
 use toml::Value;
@@ -186,8 +186,7 @@ fn from_manifest(dir: &Path, manifest: &Path) -> Result<Vec<Target>> {
 }
 
 fn without_manifest(dir: &Path) -> Result<Vec<Target>> {
-    let absolute =
-        std::path::absolute(dir).with_context(|| format!("cannot resolve {}", dir.display()))?;
+    let absolute = absolute(dir).with_context(|| format!("cannot resolve {}", dir.display()))?;
     let dir_name = absolute
         .file_name()
         .and_then(|s| s.to_str())
@@ -207,7 +206,7 @@ fn without_manifest(dir: &Path) -> Result<Vec<Target>> {
 /// the library's name a `.bin` stem.
 fn assemble(lib: Option<(String, String)>, bins: BTreeMap<String, String>) -> Vec<Target> {
     let mut targets = Vec::new();
-    let lib_stem = lib.as_ref().map(|(name, _)| name.clone());
+    let has_lib = lib.is_some();
     if let Some((name, root)) = lib {
         targets.push(Target {
             stem: name.clone(),
@@ -218,7 +217,7 @@ fn assemble(lib: Option<(String, String)>, bins: BTreeMap<String, String>) -> Ve
         });
     }
     for (name, root) in bins {
-        let stem = if lib_stem.as_deref() == Some(name.as_str()) {
+        let stem = if has_lib && targets[0].stem == name {
             format!("{name}.bin")
         } else {
             name.clone()

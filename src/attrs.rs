@@ -2,10 +2,14 @@
 //! `path`, `doc(hidden)`, API attributes, lint attributes, and the forms of
 //! `pub`.
 
-use syn::{AttrStyle, Attribute, Expr, ExprLit, Lit, MacroDelimiter, Meta, MetaList, Visibility};
+use syn::{
+    AttrStyle, Attribute, Expr, ExprLit, Lit, MacroDelimiter, Meta, MetaList, Path, Visibility,
+};
 
+use crate::macros;
 use crate::model::{ModId, Vis, name_order};
 use crate::source::SourceFile;
+use crate::typerefs::range_of;
 
 /// Tells whether a `cfg` on the item is test-only: `test`, or an `all(...)`
 /// that holds a test-only predicate.
@@ -14,7 +18,7 @@ pub(crate) fn is_test_only(attrs: &[Attribute]) -> bool {
         attr.path().is_ident("cfg")
             && attr
                 .parse_args::<Meta>()
-                .is_ok_and(|meta| crate::macros::test_only(&meta))
+                .is_ok_and(|meta| macros::test_only(&meta))
     })
 }
 
@@ -47,7 +51,7 @@ const API: &[&str] = &[
 /// attribute inside a `cfg_attr` that is not test-only counts, without its
 /// condition.
 pub(crate) fn api(attrs: &[Attribute], file: &SourceFile) -> Vec<String> {
-    let mut out: Vec<String> = crate::macros::effective(attrs)
+    let mut out: Vec<String> = macros::effective(attrs)
         .iter()
         .filter(|meta| {
             let path = meta.path();
@@ -55,7 +59,7 @@ pub(crate) fn api(attrs: &[Attribute], file: &SourceFile) -> Vec<String> {
                 || matches!(meta, Meta::List(list)
                     if list.path.is_ident("doc") && list.tokens.to_string() == "hidden")
         })
-        .map(|meta| file.clean(crate::typerefs::range_of(meta, file)))
+        .map(|meta| file.clean(range_of(meta, file)))
         .collect();
     sort_marks(&mut out);
     out
@@ -68,10 +72,10 @@ const LINT_LEVELS: [&str; 5] = ["allow", "deny", "expect", "forbid", "warn"];
 /// normalized and sorted. A lint attribute inside a `cfg_attr` that is not
 /// test-only counts, without its condition.
 pub(crate) fn lints(attrs: &[Attribute], file: &SourceFile) -> Vec<String> {
-    let mut out: Vec<String> = crate::macros::effective(attrs)
+    let mut out: Vec<String> = macros::effective(attrs)
         .iter()
         .filter(|meta| LINT_LEVELS.iter().any(|level| meta.path().is_ident(level)))
-        .map(|meta| file.clean(crate::typerefs::range_of(meta, file)))
+        .map(|meta| file.clean(range_of(meta, file)))
         .collect();
     sort_marks(&mut out);
     out
@@ -86,7 +90,7 @@ pub(crate) fn sort_marks(marks: &mut Vec<String>) {
 /// Returns a visibility as written. `resolve` finds the module that the
 /// path of a `pub(in path)` names; a path it cannot resolve reads as
 /// `pub(crate)`, since rustc rejects one that names no ancestor.
-pub(crate) fn vis(vis: &Visibility, resolve: impl FnOnce(&syn::Path) -> Option<ModId>) -> Vis {
+pub(crate) fn vis(vis: &Visibility, resolve: impl FnOnce(&Path) -> Option<ModId>) -> Vis {
     match vis {
         Visibility::Public(_) => Vis::Public,
         Visibility::Inherited => Vis::Private,
@@ -107,7 +111,7 @@ pub(crate) fn spelled(vis: &Visibility, file: &SourceFile) -> String {
             Some(word) if ["crate", "self", "super"].iter().any(|k| word == k) => {
                 format!("pub({word})")
             }
-            _ => file.clean(crate::typerefs::range_of(vis, file)),
+            _ => file.clean(range_of(vis, file)),
         },
         Visibility::Public(_) => "pub".to_owned(),
     }

@@ -1,6 +1,7 @@
 //! Finds macros: derive lists, attribute macros, and invocations.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::ops::Range;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
@@ -165,15 +166,16 @@ pub(crate) fn attribute_macros(attrs: &[Attribute], helpers: bool) -> Vec<String
     let mut names = Vec::new();
     for meta in effective(attrs) {
         let path = meta.path();
-        let first = path
+        let raw = path
             .segments
             .first()
-            .map(|s| strip_raw(&s.ident.to_string()))
+            .map(|s| s.ident.to_string())
             .unwrap_or_default();
+        let first = strip_raw(&raw);
         let counts = if path.segments.len() == 1 {
-            !BUILTIN.contains(&first.as_str()) && !first.starts_with("rustc_") && !helpers
+            !BUILTIN.contains(&first) && !first.starts_with("rustc_") && !helpers
         } else {
-            !TOOLS.contains(&first.as_str())
+            !TOOLS.contains(&first)
         };
         if counts {
             names.push(path_text(path));
@@ -203,13 +205,17 @@ pub(crate) fn mark_parts(text: &str) -> Option<(&str, Vec<&str>)> {
 
 /// Returns a path as written: its segments joined by `::`.
 pub(crate) fn path_text(path: &Path) -> String {
-    let segments: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-    let joined = segments.join("::");
+    let mut out = String::new();
     if path.leading_colon.is_some() {
-        format!("::{joined}")
-    } else {
-        joined
+        out.push_str("::");
     }
+    for (i, segment) in path.segments.iter().enumerate() {
+        if i > 0 {
+            out.push_str("::");
+        }
+        let _ = write!(out, "{}", segment.ident);
+    }
+    out
 }
 
 /// Returns the name of every macro invoked inside an expression, in order,
@@ -238,7 +244,7 @@ pub(crate) fn idents(tokens: &TokenStream) -> BTreeSet<String> {
         for tree in stream {
             match tree {
                 TokenTree::Ident(ident) => {
-                    out.insert(strip_raw(&ident.to_string()));
+                    out.insert(strip_raw(&ident.to_string()).to_owned());
                 }
                 TokenTree::Group(group) => stack.push(group.stream()),
                 TokenTree::Punct(_) | TokenTree::Literal(_) => {}

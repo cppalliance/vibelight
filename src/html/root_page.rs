@@ -5,15 +5,18 @@
 //! the layers of the run: which crates use which, each crate above the
 //! crates it uses. The legend closes the page, once for every page.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::html::document::body::instability;
+use crate::html::document::instability;
 use crate::html::layout::{Block, Span, span_text};
+use crate::html::legend;
 use crate::html::render_html::{attr, escape};
 use crate::index::Entry;
 use crate::model::TypeRef;
 use crate::roles::{Role, Roles};
+use crate::stamp;
 
 /// The page that defines instability, which the layers' hint links to. It
 /// is the one link of the HTML that leaves the file, and it is a plain
@@ -54,7 +57,7 @@ pub(crate) fn fragment(overview: &Overview<'_>, stamp: &str) -> String {
     let roles = &overview.roles.each;
     let count = |role: Role| roles.iter().filter(|&&r| r == role).count();
     let mut out = String::from("<main class=\"overview\">\n");
-    let _ = writeln!(out, "{}", crate::stamp::html_paragraph(stamp));
+    let _ = writeln!(out, "{}", stamp::html_paragraph(stamp));
     let _ = writeln!(out, "<h1 id=\"overview\">{}</h1>", escape(overview.name));
     out.push_str(
         "<p class=\"lede\">The structure of every crate here: each declaration and its \
@@ -63,31 +66,31 @@ pub(crate) fn fragment(overview: &Overview<'_>, stamp: &str) -> String {
          implementation crates behind it are where that API is built; their pages show \
          everything, public or not.</p>\n",
     );
-    let stat = |n: usize, one: &str, many: &str| {
-        format!(
-            "<span><b>{n}</b> {}</span>",
-            if n == 1 { one } else { many }
-        )
-    };
-    let _ = writeln!(
-        out,
-        "<p class=\"stats\">{}{}{}{}{}</p>",
-        stat(roles.len(), "crate", "crates"),
-        stat(count(Role::Facade), "facade", "facades"),
-        stat(
+    out.push_str("<p class=\"stats\">");
+    for (n, one, many) in [
+        (roles.len(), "crate", "crates"),
+        (count(Role::Facade), "facade", "facades"),
+        (
             count(Role::Implementation),
             "implementation",
-            "implementation"
+            "implementation",
         ),
-        stat(count(Role::Library) + count(Role::Binary), "other", "other"),
-        stat(overview.declarations, "declaration", "declarations"),
-    );
+        (count(Role::Library) + count(Role::Binary), "other", "other"),
+        (overview.declarations, "declaration", "declarations"),
+    ] {
+        let _ = write!(
+            out,
+            "<span><b>{n}</b> {}</span>",
+            if n == 1 { one } else { many }
+        );
+    }
+    out.push_str("</p>\n");
     facades(&mut out, overview);
     implementations(&mut out, overview);
     others(&mut out, overview);
     layers(&mut out, overview);
     out.push_str("<h2 id=\"legend\">Legend</h2>\n");
-    out.push_str(&crate::html::legend::html());
+    out.push_str(&legend::html());
     out.push_str("</main>\n");
     out
 }
@@ -101,29 +104,31 @@ fn of_role(overview: &Overview<'_>, role: Role) -> Vec<usize> {
     found
 }
 
-fn link(overview: &Overview<'_>, t: usize, class: &str) -> String {
+fn write_link(out: &mut String, overview: &Overview<'_>, t: usize, class: &str) {
     let row = &overview.rows[t];
-    format!(
+    let _ = write!(
+        out,
         "<a class=\"{class}\" href=\"{}.html\">{}</a>",
         attr(&row.stem),
         escape(&row.title)
-    )
+    );
 }
 
-/// Returns a chip: a link to crate `t`'s page in the color of its role,
+/// Writes a chip: a link to crate `t`'s page in the color of its role,
 /// with a count.
-fn chip(overview: &Overview<'_>, t: usize, n: usize) -> String {
+fn write_chip(out: &mut String, overview: &Overview<'_>, t: usize, n: usize) {
     let class = match overview.roles.each[t] {
         Role::Facade => "chip facade",
         Role::Implementation => "chip",
         Role::Library | Role::Binary => "chip plain",
     };
     let row = &overview.rows[t];
-    format!(
+    let _ = write!(
+        out,
         "<a class=\"{class}\" href=\"{}.html\">{} <b>{n}</b></a>",
         attr(&row.stem),
         escape(&row.title)
-    )
+    );
 }
 
 fn heading(out: &mut String, id: &str, text: &str, count: usize, hint: &str) {
@@ -157,29 +162,32 @@ fn facades(out: &mut String, overview: &Overview<'_>) {
             b.1.cmp(&a.1)
                 .then(overview.rows[a.0].title.cmp(&overview.rows[b.0].title))
         });
-        let chips: Vec<String> = from
-            .into_iter()
-            .map(|(k, n)| chip(overview, k, n))
-            .collect();
-        let modules = match counts.modules {
-            0 => String::new(),
-            1 => "<br>1 module".to_owned(),
-            n => format!("<br>{n} modules"),
-        };
-        let unused = match overview.unused.get(t) {
-            Some(&n) if n > 0 => format!("<br><b>{n}</b> unused"),
-            _ => String::new(),
-        };
-        let _ = writeln!(
+        out.push_str("<tr><td>");
+        write_link(out, overview, t, "crate facade");
+        let _ = write!(
             out,
-            "<tr><td>{}{}</td><td class=\"desc\">{}</td>\
-             <td class=\"num\"><b>{}</b> items{modules}{unused}</td><td>{}</td></tr>",
-            link(overview, t, "crate facade"),
-            path(overview, t),
-            description(overview, t),
-            counts.items,
-            chips.join(""),
+            "<span class=\"path\">{}</span></td><td class=\"desc\">",
+            escape(&overview.rows[t].dir)
         );
+        write_description(out, overview, t);
+        let _ = write!(out, "</td><td class=\"num\"><b>{}</b> items", counts.items);
+        match counts.modules {
+            0 => {}
+            1 => out.push_str("<br>1 module"),
+            n => {
+                let _ = write!(out, "<br>{n} modules");
+            }
+        }
+        if let Some(&n) = overview.unused.get(t) {
+            if n > 0 {
+                let _ = write!(out, "<br><b>{n}</b> unused");
+            }
+        }
+        out.push_str("</td><td>");
+        for (k, n) in from {
+            write_chip(out, overview, k, n);
+        }
+        out.push_str("</td></tr>\n");
     }
     out.push_str("</table>\n");
 }
@@ -216,29 +224,29 @@ fn implementations(out: &mut String, overview: &Overview<'_>) {
         let Some(&facade) = facades.get(place) else {
             continue;
         };
-        let _ = writeln!(
-            out,
-            "<tr class=\"group\"><td colspan=\"3\">Behind {}</td></tr>",
-            link(overview, facade, "crate facade")
-        );
+        out.push_str("<tr class=\"group\"><td colspan=\"3\">Behind ");
+        write_link(out, overview, facade, "crate facade");
+        out.push_str("</td></tr>\n");
         for t in members {
-            let reach: Vec<String> = (overview.roles.fronted_by[t].iter())
-                .map(|(&f, &n)| {
-                    let noun = if n == 1 { "item" } else { "items" };
-                    format!("<b>{n}</b> {noun} of {}", link(overview, f, "facade"))
-                })
-                .collect();
-            let reach = if reach.is_empty() {
-                "none re-exported".to_owned()
+            out.push_str("<tr><td class=\"in\">");
+            write_link(out, overview, t, "crate implementation");
+            out.push_str("</td><td class=\"desc\">");
+            write_description(out, overview, t);
+            out.push_str("</td><td class=\"num\">");
+            let fronted = &overview.roles.fronted_by[t];
+            if fronted.is_empty() {
+                out.push_str("none re-exported");
             } else {
-                reach.join("<br>")
-            };
-            let _ = writeln!(
-                out,
-                "<tr><td class=\"in\">{}</td><td class=\"desc\">{}</td><td class=\"num\">{reach}</td></tr>",
-                link(overview, t, "crate implementation"),
-                description(overview, t),
-            );
+                for (i, (&f, &n)) in fronted.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str("<br>");
+                    }
+                    let noun = if n == 1 { "item" } else { "items" };
+                    let _ = write!(out, "<b>{n}</b> {noun} of ");
+                    write_link(out, overview, f, "facade");
+                }
+            }
+            out.push_str("</td></tr>\n");
         }
     }
     out.push_str("</table>\n");
@@ -277,12 +285,11 @@ fn others(out: &mut String, overview: &Overview<'_>) {
             } else {
                 ""
             };
-            let _ = writeln!(
-                out,
-                "<tr><td class=\"in\">{}{badge}</td><td class=\"desc\">{}</td></tr>",
-                link(overview, t, "crate"),
-                description(overview, t),
-            );
+            out.push_str("<tr><td class=\"in\">");
+            write_link(out, overview, t, "crate");
+            let _ = write!(out, "{badge}</td><td class=\"desc\">");
+            write_description(out, overview, t);
+            out.push_str("</td></tr>\n");
         }
     }
     out.push_str("</table>\n");
@@ -335,14 +342,15 @@ fn layers(out: &mut String, overview: &Overview<'_>) {
             Role::Implementation => "crate implementation",
             Role::Library | Role::Binary => "crate",
         };
+        let _ = write!(out, "<tr><td class=\"num\">{}</td><td>", levels[t]);
+        write_link(out, overview, t, class);
+        out.push_str("</td><td>");
+        write_chips(out, overview, &entry.uses);
+        out.push_str("</td><td>");
+        write_chips(out, overview, &entry.used_by);
         let _ = writeln!(
             out,
-            "<tr><td class=\"num\">{}</td><td>{}</td><td>{}</td><td>{}</td>\
-             <td class=\"num\">{}</td></tr>",
-            levels[t],
-            link(overview, t, class),
-            chips(overview, &entry.uses),
-            chips(overview, &entry.used_by),
+            "</td><td class=\"num\">{}</td></tr>",
             instability(entry.used_by.len(), entry.uses.len()),
         );
     }
@@ -378,9 +386,9 @@ fn levels(entries: &[Entry]) -> Vec<usize> {
     levels
 }
 
-/// Returns one chip for each crate of `pairs`, a stem with a count, the
+/// Writes one chip for each crate of `pairs`, a stem with a count, the
 /// highest count first and then by name.
-fn chips(overview: &Overview<'_>, pairs: &[(String, usize)]) -> String {
+fn write_chips(out: &mut String, overview: &Overview<'_>, pairs: &[(String, usize)]) {
     let mut found: Vec<(usize, usize)> = (pairs.iter())
         .filter_map(|(stem, n)| {
             let t = overview.rows.iter().position(|row| row.stem == *stem)?;
@@ -390,46 +398,38 @@ fn chips(overview: &Overview<'_>, pairs: &[(String, usize)]) -> String {
     found.sort_by(|a, b| {
         (b.1.cmp(&a.1)).then_with(|| overview.rows[a.0].title.cmp(&overview.rows[b.0].title))
     });
-    found
-        .into_iter()
-        .map(|(t, n)| chip(overview, t, n))
-        .collect()
+    for (t, n) in found {
+        write_chip(out, overview, t, n);
+    }
 }
 
-fn path(overview: &Overview<'_>, t: usize) -> String {
-    format!(
-        "<span class=\"path\">{}</span>",
-        escape(&overview.rows[t].dir)
-    )
-}
-
-/// Returns a crate's description cell: what it is, then a warning for each
+/// Writes a crate's description cell: what it is, then a warning for each
 /// facade it bypasses.
-fn description(overview: &Overview<'_>, t: usize) -> String {
-    let mut out = overview.rows[t].summary.clone();
+fn write_description(out: &mut String, overview: &Overview<'_>, t: usize) {
+    out.push_str(&overview.rows[t].summary);
     let bypassed = &overview.roles.bypasses[t];
     if !bypassed.is_empty() {
-        let names: Vec<String> = bypassed
-            .iter()
-            .map(|&i| link(overview, i, "implementation"))
-            .collect();
         let mut facades: Vec<usize> = (bypassed.iter())
             .flat_map(|&i| overview.roles.behind[i].iter().copied())
             .collect();
         facades.sort_unstable();
         facades.dedup();
-        let facades: Vec<String> = facades
-            .into_iter()
-            .map(|f| link(overview, f, "facade"))
-            .collect();
-        let _ = write!(
-            out,
-            "<span class=\"warn\">Uses {} directly, not through {}</span>",
-            names.join(", "),
-            facades.join(" or ")
-        );
+        out.push_str("<span class=\"warn\">Uses ");
+        for (idx, &i) in bypassed.iter().enumerate() {
+            if idx > 0 {
+                out.push_str(", ");
+            }
+            write_link(out, overview, i, "implementation");
+        }
+        out.push_str(" directly, not through ");
+        for (idx, f) in facades.into_iter().enumerate() {
+            if idx > 0 {
+                out.push_str(" or ");
+            }
+            write_link(out, overview, f, "facade");
+        }
+        out.push_str("</span>");
     }
-    out
 }
 
 /// Returns a crate's summary as HTML: the first sentence of its crate docs,
@@ -441,6 +441,7 @@ pub(crate) fn summary(docs: Option<&Block>, refs: &[TypeRef], names: &[&str]) ->
         return String::new();
     };
     let mut text = String::new();
+    let mut piece = String::new();
     for line in &docs.lines {
         let Some(Span::Marker(marker)) = line.spans.first() else {
             break;
@@ -448,9 +449,12 @@ pub(crate) fn summary(docs: Option<&Block>, refs: &[TypeRef], names: &[&str]) ->
         if !marker.starts_with("//!") {
             break;
         }
-        let piece: String = line.spans[1..].iter().map(|s| span_text(s, refs)).collect();
-        let piece = piece.trim();
-        if piece.is_empty() {
+        piece.clear();
+        for span in &line.spans[1..] {
+            piece.push_str(span_text(span, refs));
+        }
+        let trimmed = piece.trim();
+        if trimmed.is_empty() {
             if text.is_empty() {
                 continue;
             }
@@ -459,7 +463,7 @@ pub(crate) fn summary(docs: Option<&Block>, refs: &[TypeRef], names: &[&str]) ->
         if !text.is_empty() {
             text.push(' ');
         }
-        text.push_str(piece);
+        text.push_str(trimmed);
     }
     let text = unlinked(&text);
     let sentence = without_name(first_sentence(&text), names);
@@ -509,33 +513,36 @@ fn first_sentence(text: &str) -> &str {
 
 /// Drops a crate name and a dash that open a sentence, as in `name - what
 /// it is`, and starts what remains with a capital.
-fn without_name(sentence: &str, names: &[&str]) -> String {
-    for name in names {
-        for written in [format!("`{name}`"), (*name).to_owned()] {
-            let Some(rest) = sentence.strip_prefix(&written) else {
-                continue;
-            };
-            let rest = rest.trim_start();
-            let Some(rest) = rest
-                .strip_prefix('-')
-                .or_else(|| rest.strip_prefix('\u{2014}'))
-            else {
-                continue;
-            };
-            let rest = rest.trim_start();
-            let mut chars = rest.chars();
-            return match chars.next() {
-                Some(first) => first.to_uppercase().chain(chars).collect(),
-                None => String::new(),
-            };
-        }
+fn without_name<'a>(sentence: &'a str, names: &[&str]) -> Cow<'a, str> {
+    for &name in names {
+        let rest = sentence
+            .strip_prefix('`')
+            .and_then(|s| s.strip_prefix(name))
+            .and_then(|s| s.strip_prefix('`'))
+            .or_else(|| sentence.strip_prefix(name));
+        let Some(rest) = rest else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest
+            .strip_prefix('-')
+            .or_else(|| rest.strip_prefix('\u{2014}'))
+        else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let mut chars = rest.chars();
+        return Cow::Owned(match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => String::new(),
+        });
     }
-    sentence.to_owned()
+    Cow::Borrowed(sentence)
 }
 
 /// Escapes text, with each backticked run in the code font.
 fn code_html(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(text.len());
     for (index, part) in text.split('`').enumerate() {
         if index % 2 == 1 {
             let _ = write!(out, "<code>{}</code>", escape(part));

@@ -1,20 +1,19 @@
 //! Lays out module trailing blocks, docs fences, and Other impls entries.
 
 use std::collections::BTreeMap;
+use std::mem;
 
-use crate::access::Access;
-use crate::access_stamp::Stamp;
-use crate::html::layout::decl::{BodyParts, body};
-use crate::html::layout::groups::{
-    Entry, Label, Labels, Sections, add, join_sections, label, reaches_line, sort_entries,
+use super::decl::{BodyParts, body};
+use super::{
+    Block, Entry, Label, Labels, Line, Marker, Sections, Span, above, add, cfg_attr_lines, code,
+    const_line, fn_lines, join_sections, key, label, lines_text, mark_line, note_lines, plain,
+    reaches_line, sort_entries,
 };
-use crate::html::layout::marker::Marker;
-use crate::html::layout::{
-    Block, Line, Span, above, code, const_line, fn_lines, key, line_text, mark_line, note_lines,
-    plain,
-};
+use crate::access::{Access, Stamp};
 use crate::macros;
-use crate::model::{Crate, Foreign, Impl, Item, ItemKind, Loc, ModId, Note, ValueRef, name_order};
+use crate::model::{
+    Base, Crate, Foreign, Impl, Item, ItemKind, Loc, ModId, Note, ValueRef, name_order,
+};
 
 /// Builds a module's trailing block: first what has no label of its own,
 /// macro marks, one extern block per ABI with its items labeled inside,
@@ -24,11 +23,12 @@ use crate::model::{Crate, Foreign, Impl, Item, ItemKind, Loc, ModId, Note, Value
 pub(crate) fn module_block(krate: &Crate, id: ModId) -> Option<Block> {
     let module = &krate.modules[id];
     let shown = module.access.as_ref().and_then(Stamp::note);
-    let entry = |item: &Item, at: ValueRef| item_entry(krate, item, at, shown);
-    let mut sections = Sections::new();
+    let entry = |item: &Item, at: ValueRef| item_entry(krate, item, &item.name, at, shown);
+    let mut sections: Sections<4> = Sections::new();
     let mut marks = Vec::new();
     let mut foreign: Vec<&Item> = Vec::new();
-    let mut unsupported = Vec::new();
+    let mut unsupported_lines = Vec::new();
+    let mut unsupported_repeats = Vec::new();
     let mut use_groups: BTreeMap<(Label, usize), Vec<Entry>> = BTreeMap::new();
     for (index, item) in module.items.iter().enumerate() {
         let at = ValueRef {
@@ -57,41 +57,42 @@ pub(crate) fn module_block(krate: &Crate, id: ModId) -> Option<Block> {
                 continue;
             }
             ItemKind::Unsupported(kind) => {
-                unsupported.push(mark_line("UNSUPPORTED:", kind, 0, Some(item.loc)));
+                let (line, repeat) = mark_line("UNSUPPORTED:", kind, 0, Some(item.loc));
+                unsupported_lines.push(line);
+                unsupported_repeats.push(repeat);
                 continue;
             }
         };
-        add(&mut sections, label(&item.meta), 4, group, entry(item, at));
+        add(&mut sections, label(&item.meta), group, entry(item, at));
     }
     for ((at, _), mut entries) in use_groups {
         sort_entries(&mut entries, &krate.refs);
-        let merged = Entry {
-            name: entries[0].name.clone(),
-            lines: entries.iter_mut().flat_map(|e| e.lines.drain(..)).collect(),
-            repeats: entries
-                .iter_mut()
-                .flat_map(|e| e.repeats.drain(..))
-                .collect(),
+        let mut iter = entries.into_iter();
+        let Some(mut merged) = iter.next() else {
+            continue;
         };
-        add(&mut sections, at, 4, 0, merged);
+        for entry in iter {
+            merged.lines.extend(entry.lines);
+            merged.repeats.extend(entry.repeats);
+        }
+        add(&mut sections, at, 0, merged);
     }
     for groups in sections.values_mut() {
         for group in groups.iter_mut() {
             sort_entries(group, &krate.refs);
         }
-        let reexports = std::mem::take(&mut groups[0]);
+        let reexports = mem::take(&mut groups[0]);
         if !reexports.is_empty() {
             groups[0] = vec![packed(reexports, "using")];
         }
     }
     sort_entries(&mut marks, &krate.refs);
-    let (lines, repeats): (Vec<Line>, Vec<_>) = unsupported.into_iter().unzip();
-    let unsupported = (!lines.is_empty()).then(|| Entry {
+    let unsupported = (!unsupported_lines.is_empty()).then(|| Entry {
         name: String::new(),
-        lines,
-        repeats,
+        lines: unsupported_lines,
+        repeats: unsupported_repeats,
     });
-    let first = vec![
+    let first = [
         marks,
         extern_blocks(krate, &foreign, shown),
         unsupported.into_iter().collect(),
@@ -112,9 +113,8 @@ pub(crate) fn module_block(krate: &Crate, id: ModId) -> Option<Block> {
 /// Builds the block of one module-level function, constant, or static, as
 /// the module's block lays it out, under the name a user writes for it.
 pub(crate) fn item_block(krate: &Crate, at: ValueRef, name: &str) -> Block {
-    let mut item = krate.modules[at.module].items[at.item].clone();
-    name.clone_into(&mut item.name);
-    let entry = item_entry(krate, &item, at, None);
+    let item = &krate.modules[at.module].items[at.item];
+    let entry = item_entry(krate, item, name, at, None);
     Block {
         lines: entry.lines,
         repeats: entry.repeats,
@@ -125,24 +125,25 @@ pub(crate) fn item_block(krate: &Crate, at: ValueRef, name: &str) -> Block {
 /// as, which orders the items whose ids would repeat.
 pub(crate) fn item_text(krate: &Crate, at: ValueRef) -> String {
     let item = &krate.modules[at.module].items[at.item];
-    let entry = item_entry(krate, item, at, None);
-    let lines: Vec<String> = entry
-        .lines
-        .iter()
-        .map(|line| line_text(line, &krate.refs))
-        .collect();
-    lines.join("\n")
+    let entry = item_entry(krate, item, &item.name, at, None);
+    lines_text(&entry.lines, &krate.refs)
 }
 
-/// Returns a module item's entry, with a `reaches` line above it when it
-/// reaches less than its visibility gives and its module's note, `shown`,
-/// says otherwise.
-fn item_entry(krate: &Crate, item: &Item, at: ValueRef, shown: Option<Access>) -> Entry {
+/// Returns a module item's entry under `shown_name`, with a `reaches` line
+/// above it when it reaches less than its visibility gives and its module's
+/// note, `shown`, says otherwise.
+fn item_entry(
+    krate: &Crate,
+    item: &Item,
+    shown_name: &str,
+    at: ValueRef,
+    shown: Option<Access>,
+) -> Entry {
     let refs = &krate.refs;
     let attrs_above = !matches!(item.kind, ItemKind::Fn(_));
     let (mut lines, mut repeats) = above(&item.meta, 0, item.loc, attrs_above);
     lines.extend(reaches_line(&item.meta, 0, shown));
-    let name = Span::Value(item.name.clone(), item.loc, at);
+    let name = Span::Value(shown_name.to_owned(), item.loc, at);
     let trailing = item.meta.trailing.clone();
     match &item.kind {
         ItemKind::Reexport { text, .. } => {
@@ -186,7 +187,7 @@ fn item_entry(krate: &Crate, item: &Item, at: ValueRef, shown: Option<Access>) -
         ItemKind::Foreign { .. } | ItemKind::Unsupported(_) => {}
     }
     Entry {
-        name: item.name.clone(),
+        name: shown_name.to_owned(),
         lines,
         repeats,
     }
@@ -197,14 +198,15 @@ fn item_entry(krate: &Crate, item: &Item, at: ValueRef, shown: Option<Access>) -
 /// its first `using` line, such as a comment or a `// cfg:` line, keeps a
 /// blank line on each side, so that line never seems to cover its
 /// neighbors.
-fn packed(entries: Vec<Entry>, word: &str) -> Entry {
+fn packed(mut entries: Vec<Entry>, word: &str) -> Entry {
     let plain = |entry: &Entry| {
-        entry
-            .lines
-            .first()
-            .is_some_and(|line| line.spans.contains(&key(word)))
+        entry.lines.first().is_some_and(|line| {
+            line.spans
+                .iter()
+                .any(|span| matches!(span, Span::Key(k) if k == word))
+        })
     };
-    let name = entries[0].name.clone();
+    let name = mem::take(&mut entries[0].name);
     let mut lines = Vec::new();
     let mut repeats = Vec::new();
     let mut last_plain = true;
@@ -229,16 +231,18 @@ fn packed(entries: Vec<Entry>, word: &str) -> Entry {
 fn extern_blocks(krate: &Crate, items: &[&Item], shown: Option<Access>) -> Vec<Entry> {
     let mut abis: Vec<&str> = items
         .iter()
-        .filter_map(|i| match &i.kind {
-            ItemKind::Foreign { abi, .. } => Some(abi.as_str()),
-            _ => None,
+        .filter_map(|i| {
+            let ItemKind::Foreign { abi, .. } = &i.kind else {
+                return None;
+            };
+            Some(abi.as_str())
         })
         .collect();
     abis.sort_by(|a, b| name_order(a, b));
     abis.dedup();
     let mut entries = Vec::new();
     for abi in abis {
-        let mut sections = Sections::new();
+        let mut sections: Sections<3> = Sections::new();
         for item in items {
             let ItemKind::Foreign {
                 abi: own,
@@ -291,18 +295,18 @@ fn extern_blocks(krate: &Crate, items: &[&Item], shown: Option<Access>) -> Vec<E
                 lines,
                 repeats,
             };
-            add(&mut sections, label(&item.meta), 3, group, entry);
+            add(&mut sections, label(&item.meta), group, entry);
         }
         for group in sections.values_mut().flatten() {
             sort_entries(group, &krate.refs);
         }
         let mut inner = Block::default();
         let sets = [sections, Sections::new()];
-        join_sections(Vec::new(), sets, Labels::Every, &mut inner);
+        join_sections([], sets, Labels::Every, &mut inner);
         let mut lines = vec![
             Line {
                 indent: 0,
-                spans: vec![key("extern"), plain(&format!(" {abi}"))],
+                spans: vec![key("extern"), Span::Code(format!(" {abi}"))],
                 trailing: None,
             },
             Line {
@@ -329,13 +333,7 @@ fn extern_blocks(krate: &Crate, items: &[&Item], shown: Option<Access>) -> Vec<E
 /// Builds a docs fence: `//!` lines, then a `// cfg:` line per `cfg`.
 pub(crate) fn docs_block(notes: &[Note], cfgs: &[String]) -> Option<Block> {
     let mut lines = note_lines(notes, 0, Marker::MODULE);
-    for cfg in cfgs {
-        lines.push(Line {
-            indent: 0,
-            spans: vec![Span::Marker(Marker::CFG.spaced), Span::Comment(cfg.clone())],
-            trailing: None,
-        });
-    }
+    lines.extend(cfg_attr_lines(cfgs, &[], 0));
     (!lines.is_empty()).then(|| Block {
         lines,
         repeats: Vec::new(),
@@ -368,6 +366,9 @@ pub(crate) struct Implements {
 /// trait and then by self type, `implements: Trait for Type;`, and a block
 /// for each inherent impl, sorted by self type.
 pub(crate) fn other_impls(krate: &Crate, ids: &[usize]) -> (Vec<Implements>, Vec<(Block, Loc)>) {
+    fn trait_name(t: Option<&Base>) -> &str {
+        t.map_or("", |t| t.name.as_str())
+    }
     let refs = &krate.refs;
     let mut traits: Vec<&Impl> = Vec::new();
     let mut inherent: Vec<&Impl> = Vec::new();
@@ -381,10 +382,8 @@ pub(crate) fn other_impls(krate: &Crate, ids: &[usize]) -> (Vec<Implements>, Vec
     }
     traits.sort_by(|a, b| {
         let (ta, tb) = (a.trait_.as_ref(), b.trait_.as_ref());
-        let name = |t: Option<&crate::model::Base>| t.map(|t| t.name.clone()).unwrap_or_default();
-        let text =
-            |t: Option<&crate::model::Base>| t.map(|t| t.text.visible(refs)).unwrap_or_default();
-        name_order(&name(ta), &name(tb))
+        let text = |t: Option<&Base>| t.map(|t| t.text.visible(refs)).unwrap_or_default();
+        name_order(trait_name(ta), trait_name(tb))
             .then_with(|| name_order(&text(ta), &text(tb)))
             .then_with(|| name_order(&a.self_text.visible(refs), &b.self_text.visible(refs)))
     });

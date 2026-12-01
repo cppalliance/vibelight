@@ -1,6 +1,8 @@
 //! Flattens the markdown in doc comments: link syntax goes, and backticks
 //! stay, so a backticked name still reads as code.
 
+use std::mem;
+
 /// One piece of a flattened doc line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Piece {
@@ -185,7 +187,7 @@ fn inline(chars: &[char]) -> Vec<Piece> {
 
 fn flush(out: &mut Vec<Piece>, text: &mut String) {
     if !text.is_empty() {
-        out.push(Piece::Text(std::mem::take(text)));
+        out.push(Piece::Text(mem::take(text)));
     }
 }
 

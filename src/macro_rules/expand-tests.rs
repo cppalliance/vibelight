@@ -3,75 +3,125 @@
 //! writes land.
 
 use crate::analysis::tests::{MANIFEST, fixture, run};
-use crate::collect::body::facts::tests::collected;
+use crate::collect::tests::collected;
 use crate::md::leads;
-use crate::model::Crate;
 
-/// A macro that writes one unit struct of the name it is given.
-const MAKE: &str = "macro_rules! make { ($name:ident) => { pub struct $name; }; }\n";
+type DeclRow = (&'static str, u32);
+type DiagCase = (
+    &'static str,
+    &'static str,
+    &'static [DeclRow],
+    &'static [&'static str],
+    usize,
+);
 
-/// Returns each declaration's path and the real line it maps to, sorted.
-fn decls(krate: &Crate) -> Vec<(String, u32)> {
-    let mut out: Vec<(String, u32)> = (0..krate.decls.len())
-        .map(|d| {
-            let line = krate.real_loc(krate.decls[d].loc).line;
-            (krate.decl_path(d).join("::"), line)
-        })
-        .collect();
-    out.sort();
-    out
-}
-
-/// Returns the crate's warnings as stderr prints them, less the prefix.
-fn warnings(krate: &Crate) -> Vec<String> {
-    (krate.warnings.iter())
-        .map(|w| format!("{}:{}: {}", w.file, w.line, w.message))
-        .collect()
-}
+const EXPAND_DIAG_CASES: &[DiagCase] = &[
+    (
+        "nearest definition",
+        "macro_rules! make { () => { pub struct Outer; }; }\n\
+         mod inner {\n    macro_rules! make { () => { pub struct Inner; }; }\n    \
+         make!();\n}\nmake!();\n",
+        &[("Outer", 6), ("inner::Inner", 4)],
+        &[],
+        2,
+    ),
+    (
+        "sibling module ambiguity",
+        "mod a {\n    macro_rules! make { () => { pub struct A; }; }\n}\n\
+         mod b {\n    macro_rules! make { () => { pub struct B; }; }\n}\nmake!();\n",
+        &[],
+        &[
+            "src/lib.rs:7: macro `make!` not expanded: the crate defines it 2 times, and no module around the invocation does",
+        ],
+        0,
+    ),
+    (
+        "same module duplicate",
+        "macro_rules! dup { () => { pub struct A; }; }\n\
+         macro_rules! dup { () => { pub struct B; }; }\ndup!();\n",
+        &[],
+        &["src/lib.rs:3: macro `dup!` not expanded: one module defines it 2 times"],
+        0,
+    ),
+    (
+        "mod item and bad def",
+        "macro_rules! hide { () => { mod hidden {} }; }\nhide!();\n\
+         macro_rules! odd { ($x:ident) => {}; junk }\nodd!(a);\n",
+        &[],
+        &[
+            "src/lib.rs:2: macro `hide!` not expanded: the expansion writes a `mod` item",
+            "src/lib.rs:4: macro `odd!` not expanded: unsupported: a rule that is not `(matcher) => {transcriber}`",
+        ],
+        0,
+    ),
+    (
+        "test-only foreign cfg",
+        "macro_rules! make { ($name:ident) => { pub struct $name; }; }\n\
+         #[cfg(test)]\nmake!(Tested);\nother::make!(Foreign);\n\
+         #[cfg(feature = \"x\")]\nmake!(Gated);\n",
+        &[("Gated", 6)],
+        &[],
+        1,
+    ),
+    (
+        "crate-qualified path",
+        "macro_rules! make { ($name:ident) => { pub struct $name; }; }\ncrate::make!(Qualified);\n",
+        &[("Qualified", 2)],
+        &[],
+        1,
+    ),
+    (
+        "empty expansion",
+        "macro_rules! empty { () => {}; }\nempty!();\n",
+        &[],
+        &[],
+        0,
+    ),
+];
 
 #[test]
-fn an_invocation_takes_the_nearest_definition_around_it() {
-    let lib = "macro_rules! make { () => { pub struct Outer; }; }\n\
-               mod inner {\n    macro_rules! make { () => { pub struct Inner; }; }\n    \
-               make!();\n}\nmake!();\n";
-    let (_tmp, krate) = collected(lib);
-    let expected = [("Outer".to_owned(), 6), ("inner::Inner".to_owned(), 4)];
-    assert_eq!(decls(&krate), expected);
-    assert_eq!(warnings(&krate), Vec::<String>::new());
-    let d = (0..krate.decls.len()).find(|&d| krate.decls[d].name == "Inner");
-    let file = krate.decls[d.unwrap()].loc.file;
-    assert_eq!(krate.via(file), Some("make!"));
-    assert_eq!(krate.files[file].rel, "src/lib.rs");
-}
-
-#[test]
-fn definitions_in_two_sibling_modules_leave_their_parent_s_invocation_a_mark() {
-    let lib = "mod a {\n    macro_rules! make { () => { pub struct A; }; }\n}\n\
-               mod b {\n    macro_rules! make { () => { pub struct B; }; }\n}\nmake!();\n";
-    let (_tmp, krate) = collected(lib);
-    assert_eq!(decls(&krate), []);
-    let why = "the crate defines it 2 times, and no module around the invocation does";
-    assert_eq!(
-        warnings(&krate),
-        [format!("src/lib.rs:7: macro `make!` not expanded: {why}")]
-    );
-}
-
-#[test]
-fn an_expansion_that_writes_a_module_or_a_definition_that_does_not_parse_warns() {
-    let lib = "macro_rules! hide { () => { mod hidden {} }; }\nhide!();\n\
-               macro_rules! odd { ($x:ident) => {}; junk }\nodd!(a);\n";
-    let (_tmp, krate) = collected(lib);
-    let odd = "unsupported: a rule that is not `(matcher) => {transcriber}`";
-    assert_eq!(
-        warnings(&krate),
-        [
-            "src/lib.rs:2: macro `hide!` not expanded: the expansion writes a `mod` item"
-                .to_owned(),
-            format!("src/lib.rs:4: macro `odd!` not expanded: {odd}"),
-        ]
-    );
-    assert_eq!(krate.modules.len(), 1, "no module joins the tree");
+fn macro_expansions_resolve_warn_and_record_origins() {
+    for &(label, lib, expected_decls, expected_warnings, virtual_files) in EXPAND_DIAG_CASES {
+        let krate = collected(lib);
+        let mut found: Vec<(String, u32)> = (0..krate.decls.len())
+            .map(|d| {
+                (
+                    krate.decl_path(d).join("::"),
+                    krate.real_loc(krate.decls[d].loc).line,
+                )
+            })
+            .collect();
+        found.sort();
+        let got: Vec<(&str, u32)> = found.iter().map(|(p, l)| (p.as_str(), *l)).collect();
+        let warns: Vec<String> = krate
+            .warnings
+            .iter()
+            .map(|w| format!("{}:{}: {}", w.file, w.line, w.message))
+            .collect();
+        assert_eq!(got, expected_decls, "{label}");
+        assert_eq!(warns, expected_warnings, "{label}");
+        let vfiles = krate.files.iter().filter(|f| f.origin.is_some()).count();
+        assert_eq!(vfiles, virtual_files, "{label}");
+        match label {
+            "nearest definition" => {
+                let d = krate.decls.iter().find(|d| d.name == "Inner").unwrap();
+                assert_eq!(krate.via(d.loc.file), Some("make!"), "{label}");
+                assert_eq!(krate.files[d.loc.file].rel, "src/lib.rs", "{label}");
+            }
+            "mod item and bad def" => assert_eq!(krate.modules.len(), 1, "{label}"),
+            "test-only foreign cfg" => {
+                assert_eq!(krate.decls[0].meta.cfgs, ["feature = \"x\""], "{label}");
+            }
+            "crate-qualified path" => {
+                assert_eq!(
+                    krate.via(krate.decls[0].loc.file),
+                    Some("crate::make!"),
+                    "{label}"
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
 #[test]
@@ -94,19 +144,10 @@ fn a_lead_names_the_macro_at_its_invocation_and_twins_inside_one_expansion_drop(
     assert_eq!(twins, [["Down", "Up"]]);
     let off = found.iter().find(|lead| lead.id == "pub-off-surface");
     let off = off.expect("the macro's function is off the surface");
-    let evidence = &off.evidence;
-    assert!(evidence.ends_with("; written by `helper!`"), "{evidence}");
-    assert_eq!((off.locs.len(), off.locs[0].line), (1, 12));
-}
-
-#[test]
-fn test_only_and_foreign_invocations_stay_marks_and_a_cfg_reaches_the_items() {
-    let lib = format!(
-        "{MAKE}#[cfg(test)]\nmake!(Tested);\nother::make!(Foreign);\n\
-         #[cfg(feature = \"x\")]\nmake!(Gated);\n"
+    assert!(
+        off.evidence.ends_with("; written by `helper!`"),
+        "{}",
+        off.evidence
     );
-    let (_tmp, krate) = collected(&lib);
-    assert_eq!(decls(&krate), [("Gated".to_owned(), 6)]);
-    assert_eq!(krate.decls[0].meta.cfgs, ["feature = \"x\""]);
-    assert_eq!(warnings(&krate), Vec::<String>::new());
+    assert_eq!((off.locs.len(), off.locs[0].line), (1, 12));
 }

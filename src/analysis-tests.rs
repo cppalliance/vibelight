@@ -6,20 +6,22 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::analysis::items::{ItemId, ItemRef};
-use crate::analysis::paths::{PathKind, Via};
-use crate::analysis::uses::UseKind;
-use crate::analysis::{AnalysisRun, PackageInfo, TargetInfo, inputs};
+use tempfile::{TempDir, tempdir};
+
+use crate::analysis::{
+    AnalysisRun, ItemId, ItemRef, PackageInfo, PathKind, TargetInfo, UseKind, inputs,
+};
 use crate::census::Context;
-use crate::exclude::Exclude;
+use crate::config::Exclude;
 use crate::inputs::{Selection, choose};
-use crate::model::{Crate, ValueRef};
+use crate::model::{Crate, Shape, ValueRef};
 use crate::model_body::Role;
 use crate::root::TargetKind;
+use crate::{collect, modtree, pipeline, resolve, test_support};
 
 /// The crates of a run and what analysis gathered beside them.
 pub(crate) struct Fixture {
-    _tmp: tempfile::TempDir,
+    _tmp: TempDir,
     krates: Vec<Crate>,
     targets: Vec<TargetInfo>,
     packages: Vec<PackageInfo>,
@@ -37,7 +39,7 @@ pub(crate) fn fixture(files: &[(&str, &str)]) -> Fixture {
 /// packages in `dirs` below it together as a run does, or the package at
 /// the top when `dirs` is empty.
 pub(crate) fn packages(files: &[(&str, &str)], dirs: &[&str]) -> Fixture {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempdir().unwrap();
     for (rel, text) in files {
         let path = tmp.path().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -58,18 +60,18 @@ pub(crate) fn packages(files: &[(&str, &str)], dirs: &[&str]) -> Fixture {
 
 fn read(named: Vec<PathBuf>) -> (Vec<Crate>, Vec<TargetInfo>, Vec<PackageInfo>) {
     let chosen = choose(&Selection::Named(named), &[], &Exclude::default()).unwrap();
-    let listed = crate::pipeline::targets(&chosen).unwrap();
-    let mut krates = Vec::new();
+    let listed = pipeline::targets(&chosen).unwrap();
+    let mut krates = Vec::with_capacity(listed.len());
     for &(p, target) in &listed {
         let dir = &chosen.packages[p].input.dir;
-        let tree = crate::modtree::walk(dir, &target.root).unwrap();
-        let mut krate = crate::collect::collect(tree, dir, &target.crate_name, &target.title);
-        crate::test_support::mark(&mut krate);
-        crate::resolve::resolve(&mut krate);
+        let tree = modtree::walk(dir, &target.root).unwrap();
+        let mut krate = collect::collect(tree, dir, &target.crate_name, &target.title);
+        test_support::mark(&mut krate);
+        resolve::resolve(&mut krate);
         krates.push(krate);
     }
-    let deps = crate::pipeline::crate_map(&chosen, &listed);
-    crate::resolve_run::link(&mut krates, &deps);
+    let deps = pipeline::crate_map(&chosen, &listed);
+    resolve::link(&mut krates, &deps);
     let (targets, packages) = inputs(&chosen, &listed, &krates, deps);
     (krates, targets, packages)
 }
@@ -104,6 +106,9 @@ fn item(run: &AnalysisRun<'_>, t: usize, path: &str) -> ItemId {
     }
     for d in 0..krate.decls.len() {
         all.extend(run.members(t, d).map(|(member, _)| member));
+        if let Shape::Enum(variants) = &krate.decls[d].shape {
+            all.extend((0..variants.len()).map(|k| ItemRef::Variant(d, k)));
+        }
     }
     all.into_iter()
         .map(|item| ItemId { target: t, item })
@@ -116,37 +121,75 @@ fn shown(run: &AnalysisRun<'_>, item: ItemId) -> String {
     format!("{}:{}", item.target, run.path(item).join("::"))
 }
 
-/// The edges out of the body of `owner`: each path, what it reaches, and how.
-fn edges(run: &AnalysisRun<'_>, owner: ItemId) -> Vec<(String, Option<String>, Via)> {
+/// Asserts the edges out of the body of `owner`: each path and what it reaches.
+fn assert_edges(run: &AnalysisRun<'_>, owner: ItemId, want: &[(&str, Option<&str>)], label: &str) {
     let body = run.body_of(owner).expect("it has a body");
     let facts = &run.krates[owner.target].bodies[body].facts;
-    let found = run.edges_from(owner.target, body).iter().map(|edge| {
-        let path = match edge.kind {
-            PathKind::Call(_) => &facts.calls[edge.fact].path,
-            PathKind::Construct => &facts.constructs[edge.fact].path,
-            PathKind::Pattern => &facts.patterns[edge.fact].path,
-        };
-        (
-            path.join("::"),
-            edge.item.map(|item| shown(run, item)),
-            edge.via,
-        )
-    });
-    found.collect()
+    let got: Vec<_> = run
+        .edges_from(owner.target, body)
+        .iter()
+        .map(|edge| {
+            let path = match edge.kind {
+                PathKind::Call(_) => &facts.calls[edge.fact].path,
+                PathKind::Construct => &facts.constructs[edge.fact].path,
+                PathKind::Pattern => &facts.patterns[edge.fact].path,
+            };
+            (path.join("::"), edge.item.map(|item| shown(run, item)))
+        })
+        .collect();
+    let want: Vec<_> = want
+        .iter()
+        .map(|&(p, r)| (p.into(), r.map(Into::into)))
+        .collect();
+    assert_eq!(got, want, "{label}");
 }
 
 const TABLE: &str = "pub struct Table;\n\
-    impl Table {\n\
-    pub fn new() -> Table { Table }\n\
-    pub fn make() -> Self { Self::new() }\n\
-    }\n\
+    impl Table { pub fn new() -> Table { Table } pub fn make() -> Self { Self::new() } }\n\
     impl Default for Table { fn default() -> Self { Self::new() } }\n\
     pub trait Shape { fn area(&self) -> u8; fn twice(&self) -> u8 { Self::area(self) * 2 } }\n\
-    pub fn build() -> Table { Table::new() }\n\
-    pub fn fallback() -> Table { Table::default() }\n\
+    pub enum Mode { Fast }\n\
+    impl Mode { pub fn fast() -> Self { Self::Fast } }\n\
+    impl Default for Mode { fn default() -> Self { Self::Fast } }\n\
+    pub fn build() -> Table { Table::new() }\npub fn fallback() -> Table { Table::default() }\n\
     pub fn spread(s: &dyn Shape) -> u8 { Shape::area(s) }\n\
-    pub fn pick() -> fn() -> Table { Table::new }\n\
+    pub fn pick() -> fn() -> Table { Table::new }\npub fn pick_mode() -> Mode { Mode::Fast }\n\
     fn hidden() {}\n";
+
+const TABLE_EDGES: &[(&str, &str, Option<&str>)] = &[
+    ("build", "Table::new", Some("0:Table::new")),
+    ("Table::make", "Self::new", Some("0:Table::new")),
+    ("pick", "Table::new", Some("0:Table::new")),
+    ("Table::default", "Self::new", None),
+    ("Shape::twice", "Self::area", None),
+    ("fallback", "Table::default", None),
+    ("spread", "Shape::area", None),
+    ("pick_mode", "Mode::Fast", Some("0:Mode::Fast")),
+    ("Mode::fast", "Self::Fast", Some("0:Mode::Fast")),
+    ("Mode::default", "Self::Fast", Some("0:Mode::Fast")),
+];
+
+type Corrupt = fn(&mut AnalysisRun<'_>);
+
+const BROKEN_VIEWS: &[(&str, Corrupt, &str)] = &[
+    ("unsorted edges", |r| r.edges.reverse(), "edges"),
+    ("unsorted uses", |r| r.uses.reverse(), "observed uses"),
+    (
+        "missing path",
+        |r| r.uses.retain(|u| !matches!(u.kind, UseKind::Path(_))),
+        "edge",
+    ),
+    (
+        "phantom decl",
+        |r| r.census.declarations.extend([("phantom".into(), 1)]),
+        "phantom",
+    ),
+    (
+        "bad edges_in",
+        |r| r.edges_in.values_mut().next().unwrap().push(999),
+        "indexed",
+    ),
+];
 
 #[test]
 fn a_binary_reaches_its_own_library_without_changing_the_crates() {
@@ -171,13 +214,14 @@ fn a_binary_reaches_its_own_library_without_changing_the_crates() {
         "analysis adds the library"
     );
     let main = item(&run, 1, "main");
-    let s = str::to_owned;
-    assert_eq!(
-        edges(&run, main),
-        [
-            (s("gauge::Dial::new"), Some(s("0:Dial::new")), Via::Member),
-            (s("gauge::measure"), Some(s("0:measure")), Via::Path),
-        ]
+    assert_edges(
+        &run,
+        main,
+        &[
+            ("gauge::Dial::new", Some("0:Dial::new")),
+            ("gauge::measure", Some("0:measure")),
+        ],
+        "main",
     );
     let body = run.body_of(main).expect("main has a body");
     for call in &run.krates[1].bodies[body].facts.calls {
@@ -209,77 +253,34 @@ fn a_binary_reaches_its_own_library_without_changing_the_crates() {
 }
 
 #[test]
-fn type_paths_reach_a_unique_inherent_member_and_self_paths_only_in_inherent_impls() {
-    let fx = fixture(&[
-        ("Cargo.toml", "[package]\nname = \"t\"\n"),
-        ("src/lib.rs", TABLE),
-    ]);
+fn type_variant_and_self_paths_resolve_or_stay_unresolved() {
+    let fx = fixture(&[MANIFEST, ("src/lib.rs", TABLE)]);
     let run = run(&fx);
-    let s = str::to_owned;
-    let new = Some(s("0:Table::new"));
-    let one = |path: &str, reached: Option<String>, via| vec![(s(path), reached, via)];
-    assert_eq!(
-        edges(&run, item(&run, 0, "build")),
-        one("Table::new", new.clone(), Via::Member)
-    );
-    let make = item(&run, 0, "Table::make");
-    assert_eq!(
-        edges(&run, make),
-        one("Self::new", new.clone(), Via::SelfType)
-    );
+    for &(owner, path, reached) in TABLE_EDGES {
+        assert_edges(&run, item(&run, 0, owner), &[(path, reached)], owner);
+    }
     let pick = item(&run, 0, "pick");
-    assert_eq!(
-        edges(&run, pick),
-        one("Table::new", new.clone(), Via::Member)
-    );
     let escapes = run.edges_from(0, run.body_of(pick).unwrap());
     assert_eq!(escapes[0].kind, PathKind::Call(Role::ValueEscape));
     assert_eq!(run.edges_to(item(&run, 0, "Table::new")).count(), 3);
-    let table = item(&run, 0, "Table");
-    let members: Vec<String> = (run.members(0, 0))
-        .map(|(member, _)| {
-            shown(
-                &run,
-                ItemId {
-                    target: 0,
-                    item: member,
-                },
-            )
-        })
+    assert_eq!(run.edges_to(item(&run, 0, "Mode::Fast")).count(), 3);
+    let default = item(&run, 0, "Table::default");
+    assert!(matches!(default.item, ItemRef::TraitImpl(..)));
+    let prefix = run.edges_from(0, run.body_of(default).unwrap())[0].prefix;
+    assert_eq!(prefix.map(|p| shown(&run, p)).as_deref(), Some("0:Table"));
+    let members: Vec<String> = run
+        .members(0, 0)
+        .map(|(item, _)| shown(&run, ItemId { target: 0, item }))
         .collect();
     assert_eq!(
         members,
         ["0:Table::new", "0:Table::make", "0:Table::default"]
     );
-    assert!(run.on_surface(table) && run.on_surface(item(&run, 0, "Table::new")));
-    assert!(!run.on_surface(item(&run, 0, "hidden")));
-}
-
-#[test]
-fn trait_dispatch_and_trait_impl_self_paths_stay_unresolved() {
-    let fx = fixture(&[
-        ("Cargo.toml", "[package]\nname = \"t\"\n"),
-        ("src/lib.rs", TABLE),
-    ]);
-    let run = run(&fx);
-    let s = str::to_owned;
-    let unresolved = |path: &str| vec![(s(path), None, Via::Unresolved)];
-    let default = item(&run, 0, "Table::default");
-    assert!(matches!(default.item, ItemRef::TraitImpl(..)));
-    assert_eq!(edges(&run, default), unresolved("Self::new"));
-    let prefix = run.edges_from(0, run.body_of(default).unwrap())[0].prefix;
-    assert_eq!(prefix.map(|p| shown(&run, p)).as_deref(), Some("0:Table"));
-    assert_eq!(
-        edges(&run, item(&run, 0, "Shape::twice")),
-        unresolved("Self::area")
-    );
-    assert_eq!(
-        edges(&run, item(&run, 0, "fallback")),
-        unresolved("Table::default")
-    );
-    assert_eq!(
-        edges(&run, item(&run, 0, "spread")),
-        unresolved("Shape::area")
+    assert!(
+        run.on_surface(item(&run, 0, "Table"))
+            && run.on_surface(item(&run, 0, "Table::new"))
+            && run.on_surface(item(&run, 0, "Mode::Fast"))
+            && !run.on_surface(item(&run, 0, "hidden"))
     );
 }
 
@@ -369,7 +370,7 @@ fn test_modules_test_files_package_tests_and_doc_tests_are_their_own_contexts() 
 #[test]
 fn a_name_use_count_leaves_out_one_hit_per_declaration() {
     let fx = fixture(&[
-        ("Cargo.toml", "[package]\nname = \"t\"\n"),
+        MANIFEST,
         (
             "src/lib.rs",
             "pub fn alpha() -> u8 { 1 }\npub fn beta() -> u8 { alpha() }\n\
@@ -378,8 +379,8 @@ fn a_name_use_count_leaves_out_one_hit_per_declaration() {
     ]);
     let run = run(&fx);
     let count = |name: &str| {
-        let count = run.census.count(name);
-        (count.total(), count.declared, count.uses())
+        let c = run.census.count(name);
+        (c.total(), c.declared, c.uses())
     };
     assert_eq!(count("alpha"), (3, 2, 1));
     assert_eq!(count("beta"), (1, 1, 0));
@@ -391,27 +392,15 @@ fn a_name_use_count_leaves_out_one_hit_per_declaration() {
 
 #[test]
 fn a_broken_view_fails_validation() {
-    let fx = fixture(&[
-        ("Cargo.toml", "[package]\nname = \"t\"\n"),
-        ("src/lib.rs", TABLE),
-    ]);
-    let mut run = AnalysisRun::build(&fx.krates, &fx.targets, &fx.packages, &[]);
-    run.validate().unwrap();
-    run.edges.reverse();
-    assert!(run.validate().unwrap_err().contains("edges"));
-    run.edges.reverse();
-    let path = run
-        .uses
-        .iter()
-        .position(|u| matches!(u.kind, UseKind::Path(_)));
-    run.uses.remove(path.unwrap());
-    assert!(
-        run.validate().unwrap_err().contains("edge"),
-        "an edge's use is gone"
-    );
-    let mut run = AnalysisRun::build(&fx.krates, &fx.targets, &fx.packages, &[]);
-    run.census.declarations.insert("phantom".to_owned(), 1);
-    assert!(run.validate().unwrap_err().contains("phantom"));
+    let fx = fixture(&[MANIFEST, ("src/lib.rs", TABLE)]);
+    let build = || AnalysisRun::build(&fx.krates, &fx.targets, &fx.packages, &[]);
+    build().validate().unwrap();
+    for &(label, corrupt, expected) in BROKEN_VIEWS {
+        let mut run = build();
+        corrupt(&mut run);
+        let err = run.validate().unwrap_err();
+        assert!(err.contains(expected), "{label}: {err}");
+    }
 }
 
 #[test]

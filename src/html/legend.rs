@@ -3,12 +3,12 @@
 //! It opens with a sample: one type with a member of every visibility and
 //! of every kind, laid out by the code that lays out every page.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::html::document::Document;
 use crate::html::layout::decl::decl_block;
 use crate::html::render_html::{Page, escape};
+use crate::{attach, collect, modtree, resolve};
 
 /// The Rust source of the legend's sample: the type `Sample`, which has a
 /// field and a function of every visibility, and a member of every kind the
@@ -105,26 +105,18 @@ const LINES: &[&str] = &[
 /// else. No name in it links anywhere.
 fn sample() -> String {
     let dir = Path::new("");
-    let tree = crate::modtree::walk_text(dir, "lib.rs", SAMPLE);
-    let mut krate = crate::collect::collect(tree, dir, "legend", "legend");
-    crate::resolve::resolve(&mut krate);
-    crate::attach::attach(&mut krate);
+    let tree = modtree::walk_text(dir, "lib.rs", SAMPLE);
+    let mut krate = collect::collect(tree, dir, "legend", "legend");
+    resolve::resolve(&mut krate);
+    attach::attach(&mut krate);
     let Some(id) = krate.decls.iter().position(|decl| decl.name == "Sample") else {
         return String::new();
     };
     let block = decl_block(&krate, id);
     let doc = Document {
-        title: String::new(),
-        id: String::new(),
-        crate_docs: None,
-        contents: Vec::new(),
-        symbols: Vec::new(),
-        kill_summary: String::new(),
-        kill: Vec::new(),
-        sections: Vec::new(),
         decl_ids: vec![String::new(); krate.decls.len()],
         refs: krate.refs,
-        value_ids: BTreeMap::new(),
+        ..Document::default()
     };
     let page = Page {
         doc: &doc,

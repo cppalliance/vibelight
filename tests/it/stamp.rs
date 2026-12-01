@@ -5,11 +5,11 @@
 //! restamp the markdown of another.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::config::{MEMBERS, garden, lines};
-use crate::support::{markdown, page, read_outputs, vibelight};
+use crate::config::{MEMBERS, garden};
+use crate::support::{EPOCH, lines, markdown, page, read_outputs, vibelight};
 
 const LATER: &str = "1798761600";
 const LATER_STAMP: &str = "*Updated 2027-01-01T00:00:00Z*";
@@ -37,7 +37,7 @@ fn first_line(path: &Path) -> String {
 #[test]
 fn a_second_run_at_another_time_rewrites_nothing_and_still_lists_every_file() {
     let (_tmp, repo) = garden(MEMBERS);
-    let first = run_at(&repo, crate::support::EPOCH, &[]);
+    let first = run_at(&repo, EPOCH, &[]);
     assert!(first.status.success(), "{:?}", lines(&first.stderr));
     let folder = repo.join(".vibelight");
     let before = read_outputs(&folder);
@@ -79,8 +79,8 @@ fn expect(flags: [(&str, bool); 6]) -> Vec<(String, bool)> {
 
 /// Runs the garden, edits alpha's source with `edit`, and runs it again
 /// later, returning the folder.
-fn edited(repo: &Path, edit: impl FnOnce(String) -> String) -> std::path::PathBuf {
-    assert!(run_at(repo, crate::support::EPOCH, &[]).status.success());
+fn edited(repo: &Path, edit: impl FnOnce(String) -> String) -> PathBuf {
+    assert!(run_at(repo, EPOCH, &[]).status.success());
     let source = repo.join("crates").join("alpha").join("src").join("lib.rs");
     let text = fs::read_to_string(&source).expect("the source is readable");
     let changed = edit(text.clone());

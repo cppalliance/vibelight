@@ -7,7 +7,7 @@ use std::fs;
 
 use serde_json::Value;
 
-use crate::support::run;
+use crate::support::{markdown, run, write_crate};
 
 /// A library with one instance of each lead the test looks for.
 const LIB: &str = "//! Slop on purpose.
@@ -45,18 +45,12 @@ fn records(text: &str) -> Vec<Value> {
 fn a_crate_with_slop_prints_its_leads_first_with_modes_and_limits() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let dir = tmp.path().join("sloppy");
-    fs::create_dir_all(dir.join("src")).expect("a crate folder can be made");
-    fs::write(
-        dir.join("Cargo.toml"),
-        "[package]\nname = \"sloppy\"\nedition = \"2024\"\n",
-    )
-    .expect("a manifest can be written");
-    fs::write(dir.join("src").join("lib.rs"), LIB).expect("a source can be written");
+    write_crate(&dir, "sloppy", "", &[("src/lib.rs", LIB)]);
     let out = tmp.path().join("out");
     let result = run(&dir, &out);
     assert!(result.status.success(), "{:?}", result.stderr);
-    let text = fs::read_to_string(crate::support::markdown(&out).join("sloppy.md"))
-        .expect("the outline was written");
+    let text =
+        fs::read_to_string(markdown(&out).join("sloppy.md")).expect("the outline was written");
     let records = records(&text);
     assert_eq!(records[0]["k"], "vibelight-outline");
     assert_eq!(records[0]["schema"], 2);

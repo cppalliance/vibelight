@@ -155,15 +155,16 @@ fn base64(bytes: &[u8]) -> String {
 /// Quotes text as a JSON string that is safe inside a script element: a
 /// `<` is written as its escape, so no text can close the element.
 fn json(text: &str) -> String {
-    serde_json::Value::String(text.to_owned())
-        .to_string()
-        .replace('<', "\\u003c")
+    let raw = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned());
+    if raw.contains('<') {
+        raw.replace('<', "\\u003c")
+    } else {
+        raw
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::model::ValueRef;
 
@@ -181,18 +182,19 @@ mod tests {
         serde_json::from_str(block).expect("the data block is JSON")
     }
 
+    const BASE64_CASES: &[(&str, &str)] = &[
+        ("", ""),
+        ("f", "Zg=="),
+        ("fo", "Zm8="),
+        ("foo", "Zm9v"),
+        ("foob", "Zm9vYg=="),
+        ("fooba", "Zm9vYmE="),
+        ("foobar", "Zm9vYmFy"),
+    ];
+
     #[test]
     fn base64_follows_the_standard_alphabet_and_padding() {
-        let cases = [
-            ("", ""),
-            ("f", "Zg=="),
-            ("fo", "Zm8="),
-            ("foo", "Zm9v"),
-            ("foob", "Zm9vYg=="),
-            ("fooba", "Zm9vYmE="),
-            ("foobar", "Zm9vYmFy"),
-        ];
-        for (text, encoded) in cases {
+        for &(text, encoded) in BASE64_CASES {
             assert_eq!(base64(text.as_bytes()), encoded, "{text}");
         }
         assert_eq!(base64(&[0xfb, 0xff]), "+/8=");

@@ -115,7 +115,7 @@ pub(crate) fn mask(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         if is_line(line.trim_end_matches(['\n', '\r'])) {
-            out.push_str(&mask_line(line));
+            mask_line(line, &mut out);
         } else {
             out.push_str(line);
         }
@@ -123,9 +123,8 @@ pub(crate) fn mask(text: &str) -> String {
     out
 }
 
-fn mask_line(line: &str) -> String {
+fn mask_line(line: &str, out: &mut String) {
     let bytes = line.as_bytes();
-    let mut out = String::with_capacity(line.len());
     let mut at = 0;
     while at < line.len() {
         if bytes.get(at..at + PLACEHOLDER.len()).is_some_and(is_time) {
@@ -137,7 +136,6 @@ fn mask_line(line: &str) -> String {
             at += next;
         }
     }
-    out
 }
 
 /// Tells whether bytes have the shape `DDDD-DD-DDTDD:DD:DDZ`.

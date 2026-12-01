@@ -3,10 +3,15 @@
 //! on every markdown golden, the inline `ROOTED` golden, and, on request,
 //! every outline in a folder.
 
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
+use syn::{Expr, ExprLit, Item, Lit};
+
 use crate::analysis::tests::{fixture, run};
+use crate::md::leads;
 use crate::md::slop::check::{Mode, check};
 use crate::md::slop::{AnalysisTarget, RenderInput, render};
 use crate::root::TargetKind;
@@ -15,7 +20,7 @@ use crate::root::TargetKind;
 fn rendered(lib: &str) -> anyhow::Result<String> {
     let fixture = fixture(&[("src/lib.rs", lib)]);
     let run = run(&fixture);
-    let leads = crate::md::leads::find(&run, &[]).leads;
+    let leads = leads::find(&run, &[]).leads;
     let input = RenderInput {
         analysis_target: AnalysisTarget {
             run: &run,
@@ -160,7 +165,7 @@ fn the_outline_shows_the_module_tree_its_dependencies_and_what_reaches_further()
     let fan = |path: &str| {
         let open = format!("{{\"k\":\"mod\",\"path\":\"{path}\",");
         let line = text.lines().find(|l| l.starts_with(&open)).unwrap();
-        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+        let record: Value = serde_json::from_str(line).unwrap();
         (record["fan_in"].as_u64(), record["fan_out"].as_u64())
     };
     assert_eq!(fan("engine::run"), (None, Some(2)));
@@ -191,99 +196,114 @@ fn sample() -> String {
     outline("/// A.\npub struct A;\n\n/// Runs.\npub fn run(a: u8, b: u8, c: u8) {}\n")
 }
 
+const RAW_REJECT_CASES: &[(&str, &str, &str)] = &[
+    (
+        "unknown-field",
+        "\"rust\":\"pub struct A\"",
+        "\"rust\":\"pub struct A\",\"x\":1",
+    ),
+    ("missing-field", ",\"rust\":\"pub struct A\"", ""),
+    ("cr-line-break", "*\n", "*\r\n"),
+    ("blank-line", "*\n", "*\n\n"),
+    ("wrong-schema", "\"schema\":2", "\"schema\":3"),
+    (
+        "trailing-space",
+        "{\"k\":\"modules\"",
+        "{\"k\":\"modules\" ",
+    ),
+    ("zero-raw-line", "src/lib.rs:2\"", "src/lib.rs:0\""),
+    ("missing-root", ",\"root\":\".\"", ""),
+    ("backslash-root", "\"root\":\".\"", "\"root\":\".\\\\x\""),
+    ("padded-line", "\"src/lib.rs:2\"", "\"src/lib.rs:02\""),
+    ("backslash-file", "\"src/lib.rs:2\"", "\"src\\\\lib.rs:2\""),
+    ("missing-line", "\"src/lib.rs:2\"", "\"src/lib.rs\""),
+    ("empty-stem", "\"src/lib.rs:2\"", "\":src/lib.rs:2\""),
+    (
+        "location-object",
+        "\"src/lib.rs:2\"",
+        "{\"file\":\"src/lib.rs\",\"line\":2}",
+    ),
+    (
+        "url-field",
+        "\"loc\":\"src/lib.rs:2\"",
+        "\"loc\":\"src/lib.rs:2\",\"url\":\"x\"",
+    ),
+    (
+        "repeated-subject",
+        "\"subjects\":[\"run\"",
+        "\"subjects\":[\"run\",\"run\"",
+    ),
+    ("shifted-range", "\"from\":", "\"from\":1"),
+    (
+        "unsorted-limits",
+        "\"subjects\"",
+        "\"limits\":[\"macros\",\"cfg-selection\"],\"subjects\"",
+    ),
+];
+
+const GOLDEN_REJECT_CASES: &[(&str, &str, &str)] = &[
+    (
+        "golden-with-root",
+        "\"target\":\"lib\"",
+        "\"target\":\"lib\",\"root\":\".\"",
+    ),
+    (
+        "golden-with-url",
+        "\"loc\":\"src/lib.rs:0\"",
+        "\"loc\":\"src/lib.rs:0\",\"url\":\"x\"",
+    ),
+    (
+        "golden-with-nonzero-line",
+        "\"src/lib.rs:0\"",
+        "\"src/lib.rs:4\"",
+    ),
+];
+
+const MORE_REJECT_CASES: &[(&str, &str, &str)] = &[
+    ("skipped-part", "\"part\":2", "\"part\":3"),
+    (
+        "missing-owner-field",
+        "\"field\":\"text\",\"part\":2",
+        "\"field\":\"rust\",\"part\":2",
+    ),
+    (
+        "wrong-owner-path",
+        "\"path\":\"A\",\"field\"",
+        "\"path\":\"B\",\"field\"",
+    ),
+];
+
 #[test]
 fn the_check_rejects_every_kind_of_broken_outline() {
     let good = sample();
     check(&good, Mode::Raw).unwrap();
-    let broken = |from: &str, to: &str| {
-        assert!(good.contains(from), "{from}");
-        good.replacen(from, to, 1)
-    };
-    let cases = [
-        (
-            broken(
-                "\"rust\":\"pub struct A\"",
-                "\"rust\":\"pub struct A\",\"x\":1",
-            ),
-            "unknown",
-        ),
-        (broken(",\"rust\":\"pub struct A\"", ""), "missing"),
-        (broken("*\n", "*\r\n"), "CR"),
-        (broken("*\n", "*\n\n"), "blank"),
-        (broken("\"schema\":2", "\"schema\":3"), "schema"),
-        (broken("{\"k\":\"modules\"", "{\"k\":\"modules\" "), "form"),
-        (good.replace("src/lib.rs:2\"", "src/lib.rs:0\""), "raw line"),
-        (broken(",\"root\":\".\"", ""), "no root"),
-        (
-            broken("\"root\":\".\"", "\"root\":\".\\\\x\""),
-            "a backslash root",
-        ),
-        (
-            broken("\"src/lib.rs:2\"", "\"src/lib.rs:02\""),
-            "a padded line",
-        ),
-        (
-            broken("\"src/lib.rs:2\"", "\"src\\\\lib.rs:2\""),
-            "a backslash file",
-        ),
-        (broken("\"src/lib.rs:2\"", "\"src/lib.rs\""), "no line"),
-        (
-            broken("\"src/lib.rs:2\"", "\":src/lib.rs:2\""),
-            "an empty stem",
-        ),
-        (
-            broken("\"src/lib.rs:2\"", "{\"file\":\"src/lib.rs\",\"line\":2}"),
-            "a location object",
-        ),
-        (
-            broken(
-                "\"loc\":\"src/lib.rs:2\"",
-                "\"loc\":\"src/lib.rs:2\",\"url\":\"x\"",
-            ),
-            "a url",
-        ),
-        (
-            broken(
-                "\"text\":\"A.\"",
-                &format!("\"text\":\"{}\"", "a".repeat(900)),
-            ),
-            "a wide line",
-        ),
-    ];
-    for (text, what) in cases {
-        assert!(check(&text, Mode::Raw).is_err(), "{what} passed:\n{text}");
+    for &(label, from, to) in RAW_REJECT_CASES {
+        assert!(good.contains(from), "{label}: missing `{from}`");
+        let text = good.replacen(from, to, 1);
+        assert!(check(&text, Mode::Raw).is_err(), "{label} passed:\n{text}");
     }
-    let mut lines: Vec<&str> = good.lines().collect();
-    lines.swap(1, 2);
-    let swapped = format!("{}\n", lines.join("\n"));
-    assert!(check(&swapped, Mode::Raw).is_err(), "order passed");
-    let mut lines: Vec<&str> = good.lines().collect();
-    let last = lines.len() - 1;
+    let wide = good.replacen(
+        "\"text\":\"A.\"",
+        &format!("\"text\":\"{}\"", "a".repeat(900)),
+        1,
+    );
+    assert!(check(&wide, Mode::Raw).is_err(), "wide-line passed");
+    let lines: Vec<&str> = good.lines().collect();
+    let swapped = |a: usize, b: usize| {
+        let mut copy = lines.clone();
+        copy.swap(a, b);
+        format!("{}\n", copy.join("\n"))
+    };
     let lead = lines
         .iter()
         .position(|l| l.starts_with("{\"k\":\"lead\""))
         .unwrap();
-    lines.swap(lead, last);
-    let late = format!("{}\n", lines.join("\n"));
-    assert!(check(&late, Mode::Raw).is_err(), "a late lead passed");
-    let lead = kind(&good, "lead")[0];
-    let twice = lead.replacen("\"subjects\":[\"run\"", "\"subjects\":[\"run\",\"run\"", 1);
-    assert!(twice != lead, "{lead}");
-    assert!(
-        check(&good.replace(lead, &twice), Mode::Raw).is_err(),
-        "repeat passed"
-    );
-    let modules = good.lines().nth(2).unwrap();
-    let shifted = modules.replacen("\"from\":", "\"from\":1", 1);
-    assert!(
-        check(&good.replace(modules, &shifted), Mode::Raw).is_err(),
-        "range passed"
-    );
-    let unsorted = good.replace(
-        "\"subjects\"",
-        "\"limits\":[\"macros\",\"cfg-selection\"],\"subjects\"",
-    );
-    assert!(check(&unsorted, Mode::Raw).is_err(), "unsorted passed");
+    for (label, text) in [
+        ("swapped-header-modules", swapped(1, 2)),
+        ("late-lead", swapped(lead, lines.len() - 1)),
+    ] {
+        assert!(check(&text, Mode::Raw).is_err(), "{label} passed:\n{text}");
+    }
     assert!(
         check(&good, Mode::NormalizedGolden).is_err(),
         "a raw line passed as golden"
@@ -311,25 +331,14 @@ fn a_golden_has_no_root_and_only_zero_lines() {
     let golden = as_golden(&sample());
     check(&golden, Mode::NormalizedGolden).unwrap_or_else(|why| panic!("{why}\n{golden}"));
     assert!(check(&golden, Mode::Raw).is_err(), "a golden passed as raw");
-    let rooted = golden.replacen("\"target\":\"lib\"", "\"target\":\"lib\",\"root\":\".\"", 1);
-    assert!(
-        check(&rooted, Mode::NormalizedGolden).is_err(),
-        "a root passed"
-    );
-    let linked = golden.replacen(
-        "\"loc\":\"src/lib.rs:0\"",
-        "\"loc\":\"src/lib.rs:0\",\"url\":\"x\"",
-        1,
-    );
-    assert!(
-        check(&linked, Mode::NormalizedGolden).is_err(),
-        "a url passed"
-    );
-    let moved = golden.replacen("\"src/lib.rs:0\"", "\"src/lib.rs:4\"", 1);
-    assert!(
-        check(&moved, Mode::NormalizedGolden).is_err(),
-        "a line passed"
-    );
+    for &(label, from, to) in GOLDEN_REJECT_CASES {
+        assert!(golden.contains(from), "{label}: missing `{from}`");
+        let text = golden.replacen(from, to, 1);
+        assert!(
+            check(&text, Mode::NormalizedGolden).is_err(),
+            "{label} passed:\n{text}"
+        );
+    }
 }
 
 #[test]
@@ -347,6 +356,11 @@ fn a_wide_doc_continues_in_more_records_that_the_check_follows() {
     }
     assert!(good.lines().all(|line| line.chars().count() <= 900));
     check(&as_golden(&good), Mode::NormalizedGolden).unwrap();
+    for &(label, from, to) in MORE_REJECT_CASES {
+        assert!(good.contains(from), "{label}: missing `{from}`");
+        let text = good.replacen(from, to, 1);
+        assert!(check(&text, Mode::Raw).is_err(), "{label} passed:\n{text}");
+    }
     let first = parts[0];
     let items = "{\"k\":\"more\",\"path\":\"A\",\"field\":\"text\",\"part\":2,\"items\":[\"x\"]}";
     let lines: Vec<&str> = good.lines().collect();
@@ -354,39 +368,23 @@ fn a_wide_doc_continues_in_more_records_that_the_check_follows() {
         .iter()
         .position(|l| l.starts_with("{\"k\":\"doc\""))
         .unwrap();
-    let without = |n: usize| {
-        let kept: Vec<&str> = (lines.iter().enumerate())
-            .filter(|&(i, _)| i != n)
-            .map(|(_, l)| *l)
-            .collect();
-        format!("{}\n", kept.join("\n"))
-    };
-    let cases = [
+    let without_owner: String = lines
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != owner)
+        .map(|(_, l)| *l)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    for (label, text) in [
         (
-            good.replacen("\"part\":2", "\"part\":3", 1),
-            "a skipped part",
-        ),
-        (
+            "repeated-part",
             good.replacen(first, &format!("{first}\n{first}"), 1),
-            "a repeated part",
         ),
-        (
-            good.replacen(
-                "\"field\":\"text\",\"part\":2",
-                "\"field\":\"rust\",\"part\":2",
-                1,
-            ),
-            "a field the owner lacks",
-        ),
-        (
-            good.replacen("\"path\":\"A\",\"field\"", "\"path\":\"B\",\"field\"", 1),
-            "another owner",
-        ),
-        (without(owner), "no owner"),
-        (good.replacen(first, items, 1), "items for a string"),
-    ];
-    for (text, what) in cases {
-        assert!(check(&text, Mode::Raw).is_err(), "{what} passed:\n{text}");
+        ("no-owner", without_owner),
+        ("items-for-string", good.replacen(first, items, 1)),
+    ] {
+        assert!(check(&text, Mode::Raw).is_err(), "{label} passed:\n{text}");
     }
 }
 
@@ -450,10 +448,9 @@ fn the_inline_rooted_golden_meets_the_schema() {
         .items
         .iter()
         .find_map(|item| match item {
-            syn::Item::Const(c) if c.ident == "ROOTED" => match &*c.expr {
-                syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
+            Item::Const(c) if c.ident == "ROOTED" => match &*c.expr {
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(s), ..
                 }) => Some(s.value()),
                 _ => None,
             },
@@ -468,7 +465,7 @@ fn the_inline_rooted_golden_meets_the_schema() {
 #[test]
 #[ignore = "reads the folder that VIBELIGHT_CHECK_DIR names"]
 fn outlines_in_a_folder_meet_the_schema() {
-    let dir = PathBuf::from(std::env::var("VIBELIGHT_CHECK_DIR").unwrap());
+    let dir = PathBuf::from(env::var("VIBELIGHT_CHECK_DIR").unwrap());
     let mut checked = 0;
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();

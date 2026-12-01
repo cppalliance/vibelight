@@ -2,9 +2,7 @@
 //! every struct, union, and enum variant, and every function, each with
 //! its compared types, and the impl facts that several detectors share.
 
-use crate::analysis::AnalysisRun;
-use crate::analysis::items::{ItemId, ItemRef, impl_home};
-use crate::analysis::paths::PathKind;
+use crate::analysis::{AnalysisRun, ItemId, ItemRef, PathKind};
 use crate::md::leads::Lead;
 use crate::md::leads::types::{Tok, Ty, identity, item_name};
 use crate::md::leads::words::{bound_name, split_param};
@@ -138,9 +136,19 @@ impl Func<'_> {
     /// Returns the parameters' and the return type as a reader sees them,
     /// such as `(&str, u32) -> bool`.
     pub(crate) fn shown(&self) -> String {
-        let args: Vec<String> = self.args.iter().map(|arg| arg.ty.shown()).collect();
-        let ret = self.ret.as_ref().map(|ret| format!(" -> {}", ret.shown()));
-        format!("({}){}", args.join(", "), ret.unwrap_or_default())
+        let mut out = String::from("(");
+        for (i, arg) in self.args.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&arg.ty.shown());
+        }
+        out.push(')');
+        if let Some(ret) = &self.ret {
+            out.push_str(" -> ");
+            out.push_str(&ret.shown());
+        }
+        out
     }
 }
 
@@ -202,7 +210,7 @@ impl<'a> Catalog<'a> {
                     for member in &decl.members {
                         if let MemberKind::Field(ty) = &member.kind {
                             let ty = Ty::of(run, t, ty, Some(at));
-                            let name = strip_raw(&member.name);
+                            let name = strip_raw(&member.name).to_owned();
                             field(None, name, true, ty, member.vis, member.loc, &member.meta);
                         }
                     }
@@ -230,9 +238,10 @@ impl<'a> Catalog<'a> {
                         };
                         for (k, param) in params.iter().enumerate() {
                             let (name, ty) = match split_param(&param.text).filter(|_| named) {
-                                Some((name, segs)) => {
-                                    (strip_raw(&name), Ty::segs(run, t, &segs, Some(at)))
-                                }
+                                Some((name, segs)) => (
+                                    strip_raw(&name).to_owned(),
+                                    Ty::segs(run, t, &segs, Some(at)),
+                                ),
                                 None => (k.to_string(), Ty::of(run, t, &param.text, Some(at))),
                             };
                             let (loc, meta) = (variant.loc, &param.meta);
@@ -264,7 +273,7 @@ impl<'a> Catalog<'a> {
         }
         for (i, imp) in krate.impls.iter().enumerate() {
             let decl = run.attached[t][i];
-            let module = impl_home(run, t, i);
+            let module = run.impl_home(t, i);
             let members = imp.members.iter().map(|m| (m, FnKind::Inherent));
             let traits = imp.trait_members.iter().map(|m| (m, FnKind::TraitImpl));
             let inherent = (0..imp.members.len()).map(|k| ItemRef::Inherent(i, k));
@@ -314,7 +323,7 @@ impl<'a> Catalog<'a> {
         self.funcs.push(Func {
             item: place.item,
             kind: place.kind,
-            name: strip_raw(&sig.name),
+            name: strip_raw(&sig.name).to_owned(),
             sig,
             module: place.module,
             decl: place.decl,
@@ -420,8 +429,8 @@ pub(crate) fn is_seam(run: &AnalysisRun<'_>, catalog: &Catalog<'_>, func: &Func<
             });
             let arg =
                 root.and_then(|name| func.args.iter().find(|a| a.name.as_ref() == Some(name)));
-            let held = arg.and_then(|arg| match arg.ty.deref().0.as_slice() {
-                [Tok::Name(name)] => Some(name.clone()),
+            let held = arg.and_then(|arg| match arg.ty.deref_toks() {
+                [Tok::Name(name)] => Some(name.as_str()),
                 _ => None,
             });
             held.and_then(|held| {
@@ -430,9 +439,7 @@ pub(crate) fn is_seam(run: &AnalysisRun<'_>, catalog: &Catalog<'_>, func: &Func<
                         let decl = ItemId::decl(f.item.target, d);
                         item_name(run, decl)
                     });
-                    f.kind == FnKind::Inherent
-                        && f.name == *method
-                        && own.as_deref() == Some(held.as_str())
+                    f.kind == FnKind::Inherent && f.name == *method && own.as_deref() == Some(held)
                 })
             })
         }

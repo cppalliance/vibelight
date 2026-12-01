@@ -1,7 +1,5 @@
-//! Reads `vibelight.toml`: which crates a run covers, where it writes, and
-//! which doc passages and leads the detectors skip. It is found in the
-//! current directory or the first parent that holds one, and its relative
-//! paths are measured from its own directory.
+//! Reads `vibelight.toml`, filters excluded crates, and settles what a run
+//! covers and where it writes from the command line and config.
 
 use std::fmt::Display;
 use std::fs;
@@ -10,7 +8,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use toml::{Table, Value};
 
-use crate::{glob, manifest};
+use crate::glob;
+use crate::inputs::Selection;
+use crate::manifest::{self, relative};
+use crate::roles::Chosen;
 
 /// The file looked up in the current directory and its parents.
 pub(crate) const FILE: &str = "vibelight.toml";
@@ -19,9 +20,13 @@ pub(crate) const FILE: &str = "vibelight.toml";
 /// config, or in the current directory without one.
 pub(crate) const OUT: &str = ".vibelight";
 
+/// The folder of the markdown outlines and their index, below the base
+/// folder.
+const MARKDOWN: &str = "md";
+
 /// The crates a config chooses.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Crates {
+enum Crates {
     /// Neither `crates` nor a true or directory `workspace` is set.
     Unset,
     /// The members of the workspace that holds this directory.
@@ -38,20 +43,20 @@ pub(crate) enum Crates {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     /// The folder that holds the file.
-    pub(crate) dir: PathBuf,
-    pub(crate) crates: Crates,
+    dir: PathBuf,
+    crates: Crates,
     pub(crate) follow: Vec<String>,
     pub(crate) exclude: Vec<String>,
     /// The folder to write into, from `out`, or `.vibelight` beside the file.
-    pub(crate) out: PathBuf,
+    out: PathBuf,
     /// The texts whose doc passages the doc detectors leave unread.
-    pub(crate) boilerplate: Vec<String>,
+    boilerplate: Vec<String>,
     /// The leads to drop: a lead id, or a lead id, `:`, and a glob of a
     /// subject's path.
-    pub(crate) quiet: Vec<String>,
+    quiet: Vec<String>,
     /// The globs of the crate folders that are facades, which replace the
     /// HTML's own choice when set.
-    pub(crate) facades: Option<Vec<String>>,
+    facades: Option<Vec<String>>,
 }
 
 /// The keys a config may hold.
@@ -96,7 +101,7 @@ pub(crate) fn read(path: &Path) -> Result<Config> {
 ///
 /// # Errors
 /// Returns an error naming the key that is unknown or has the wrong type.
-pub(crate) fn parse(path: &Path, text: &str) -> Result<Config> {
+fn parse(path: &Path, text: &str) -> Result<Config> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.display();
     let table: Table = text
@@ -166,6 +171,145 @@ fn listed(dir: &Path, entries: &[String]) -> Crates {
         }
     }
     Crates::Listed { paths, globbed }
+}
+
+/// The globs that leave crates out of a run, with the folder they are
+/// measured from: the config's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Exclude {
+    pub(crate) globs: Vec<String>,
+    pub(crate) from: PathBuf,
+}
+
+/// An `Exclude` at work on one run. It remembers which globs matched a
+/// crate folder.
+pub(crate) struct Filter<'a> {
+    exclude: &'a Exclude,
+    matched: Vec<bool>,
+}
+
+impl<'a> Filter<'a> {
+    pub(crate) fn new(exclude: &'a Exclude) -> Self {
+        Self {
+            exclude,
+            matched: vec![false; exclude.globs.len()],
+        }
+    }
+
+    /// Tells whether any glob matches the crate folder `dir`. Every glob
+    /// that matches it counts as used, not only the first.
+    pub(crate) fn excludes(&mut self, dir: &Path) -> bool {
+        let Some(rel) = relative(&self.exclude.from, dir) else {
+            return false;
+        };
+        let mut found = false;
+        for (glob, used) in self.exclude.globs.iter().zip(&mut self.matched) {
+            if glob::matches(glob, &rel) {
+                *used = true;
+                found = true;
+            }
+        }
+        found
+    }
+
+    /// One note for each glob that matched no crate folder, in the order
+    /// the globs were given.
+    pub(crate) fn unmatched(&self) -> Vec<String> {
+        self.exclude
+            .globs
+            .iter()
+            .zip(&self.matched)
+            .filter(|(_, used)| !**used)
+            .map(|(glob, _)| format!("exclude pattern {glob} matches no crate"))
+            .collect()
+    }
+}
+
+/// What a run covers and where it writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Plan {
+    /// `None` when neither the command line nor the config names a crate.
+    pub(crate) selection: Option<Selection>,
+    pub(crate) follow: Vec<String>,
+    pub(crate) exclude: Exclude,
+    /// The base folder: the HTML file goes in it, and the markdown outlines
+    /// and their index go in its `md` folder.
+    out: PathBuf,
+    /// True when the folder is vibelight's own rather than one `-o` names,
+    /// so the run keeps a `.gitignore` in it.
+    pub(crate) owned: bool,
+    /// The config's `boilerplate` texts, whose doc passages the doc
+    /// detectors leave unread.
+    pub(crate) boilerplate: Vec<String>,
+    /// The config's `quiet` entries, whose leads the markdown leaves out.
+    pub(crate) quiet: Vec<String>,
+    /// The config's `facades` globs, which choose the HTML's facades when
+    /// set.
+    pub(crate) facades: Option<Chosen>,
+}
+
+impl Plan {
+    /// The base folder, which holds the HTML file, the folder of the
+    /// markdown, and, when it is vibelight's own, its `.gitignore`.
+    pub(crate) fn base(&self) -> &Path {
+        &self.out
+    }
+
+    /// The folder of the markdown outlines and their index: `md` in the
+    /// base folder.
+    pub(crate) fn markdown_dir(&self) -> PathBuf {
+        self.out.join(MARKDOWN)
+    }
+}
+
+/// Settles a run. Crate paths replace the config's crate choice, and the
+/// config's follow and exclude globs, boilerplate, and quiet entries apply
+/// either way. The folder is the one `out` names, then the config's, then
+/// `.vibelight` in the current directory.
+pub(crate) fn plan(paths: &[PathBuf], out: Option<&Path>, config: Option<Config>) -> Plan {
+    let Some(config) = config else {
+        return Plan {
+            selection: (!paths.is_empty()).then(|| Selection::Named(paths.to_vec())),
+            follow: Vec::new(),
+            exclude: Exclude::default(),
+            out: out.map_or_else(|| PathBuf::from(OUT), Path::to_path_buf),
+            owned: out.is_none(),
+            boilerplate: Vec::new(),
+            quiet: Vec::new(),
+            facades: None,
+        };
+    };
+    let selection = if paths.is_empty() {
+        match config.crates {
+            Crates::Unset => None,
+            Crates::Workspace(dir) => Some(Selection::Workspace(dir)),
+            Crates::Listed { paths, globbed } => Some(Selection::Listed { paths, globbed }),
+        }
+    } else {
+        Some(Selection::Named(paths.to_vec()))
+    };
+    let (out, owned) = match out {
+        Some(out) => (out.to_path_buf(), false),
+        None => (config.out, true),
+    };
+    let facades = config.facades.map(|globs| Chosen {
+        globs,
+        from: config.dir.clone(),
+    });
+    let exclude = Exclude {
+        globs: config.exclude,
+        from: config.dir,
+    };
+    Plan {
+        selection,
+        follow: config.follow,
+        exclude,
+        out,
+        owned,
+        boilerplate: config.boilerplate,
+        quiet: config.quiet,
+        facades,
+    }
 }
 
 #[cfg(test)]
@@ -262,5 +406,122 @@ mod tests {
         assert!(error("boilerplates = []\n").contains("unknown key `boilerplates`"));
         assert!(error("out = 1\n").contains("`out` is a directory"));
         assert!(error("workspace = true\ncrates = []\n").contains("not both"));
+    }
+
+    fn globs(list: &[&str], from: &str) -> Exclude {
+        Exclude {
+            globs: list.iter().map(|g| (*g).to_owned()).collect(),
+            from: PathBuf::from(from),
+        }
+    }
+
+    #[test]
+    fn globs_match_crate_folders_below_the_folder_of_the_config() {
+        let exclude = globs(
+            &["crates/build-*", "crates/harness-internal/test-plugin"],
+            "/repo",
+        );
+        let mut filter = Filter::new(&exclude);
+        assert!(filter.excludes(Path::new("/repo/crates/build-ui")));
+        assert!(filter.excludes(Path::new("/repo/crates/harness-internal/test-plugin")));
+        assert!(!filter.excludes(Path::new("/repo/crates/harness-internal/runner")));
+        assert!(!filter.excludes(Path::new("/repo/crates/build-ui/extra")));
+        assert!(!filter.excludes(Path::new("/elsewhere/crates/build-ui")));
+        assert_eq!(filter.unmatched(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_config_below_the_root_measures_from_its_own_folder() {
+        let exclude = globs(&["beta", "crates/beta"], "/repo/crates");
+        let mut filter = Filter::new(&exclude);
+        assert!(filter.excludes(Path::new("/repo/crates/beta")));
+        assert!(!filter.excludes(Path::new("/repo/beta")));
+        assert_eq!(
+            filter.unmatched(),
+            ["exclude pattern crates/beta matches no crate"]
+        );
+    }
+
+    #[test]
+    fn a_crate_that_two_globs_match_counts_for_both() {
+        let exclude = globs(&["crates/*", "**/beta", "crates/zeta"], "/repo");
+        let mut filter = Filter::new(&exclude);
+        assert!(filter.excludes(Path::new("/repo/crates/beta")));
+        assert_eq!(
+            filter.unmatched(),
+            ["exclude pattern crates/zeta matches no crate"]
+        );
+    }
+
+    #[test]
+    fn without_globs_nothing_is_excluded_and_nothing_is_unmatched() {
+        let exclude = Exclude::default();
+        let mut filter = Filter::new(&exclude);
+        assert!(!filter.excludes(Path::new("/repo/crates/beta")));
+        assert_eq!(filter.unmatched(), Vec::<String>::new());
+    }
+
+    fn sample_config() -> Config {
+        Config {
+            dir: PathBuf::from("/repo"),
+            crates: Crates::Workspace(PathBuf::from("/repo")),
+            follow: vec!["**".to_owned()],
+            exclude: vec!["crates/build-*".to_owned()],
+            out: PathBuf::from("/repo/.vibelight"),
+            boilerplate: vec!["Enforced by xtask.".to_owned()],
+            quiet: vec!["forwarder".to_owned()],
+            facades: None,
+        }
+    }
+
+    #[test]
+    fn with_nothing_named_there_is_no_selection_and_the_folder_is_vibelights_own() {
+        let plan = plan(&[], None, None);
+        assert_eq!(plan.selection, None);
+        assert_eq!(plan.out, PathBuf::from(".vibelight"));
+        assert!(plan.owned);
+        assert_eq!(plan.base(), Path::new(".vibelight"));
+        assert_eq!(plan.markdown_dir(), Path::new(".vibelight").join("md"));
+    }
+
+    #[test]
+    fn the_config_chooses_the_crates_the_globs_and_the_folder() {
+        let plan = plan(&[], None, Some(sample_config()));
+        assert_eq!(
+            plan.selection,
+            Some(Selection::Workspace(PathBuf::from("/repo")))
+        );
+        assert_eq!(plan.follow, ["**"]);
+        assert_eq!(
+            plan.exclude,
+            Exclude {
+                globs: vec!["crates/build-*".to_owned()],
+                from: PathBuf::from("/repo"),
+            }
+        );
+        assert_eq!(plan.out, PathBuf::from("/repo/.vibelight"));
+        assert!(plan.owned);
+        assert_eq!(plan.boilerplate, ["Enforced by xtask."]);
+        assert_eq!(plan.quiet, ["forwarder"]);
+    }
+
+    #[test]
+    fn crate_paths_replace_only_the_crates_of_the_config() {
+        let paths = [PathBuf::from("crates/a")];
+        let plan = plan(&paths, None, Some(sample_config()));
+        assert_eq!(plan.selection, Some(Selection::Named(paths.to_vec())));
+        assert_eq!(plan.follow, ["**"]);
+        assert_eq!(plan.exclude.globs, ["crates/build-*"]);
+        assert_eq!(plan.out, PathBuf::from("/repo/.vibelight"));
+        assert_eq!(plan.quiet, ["forwarder"]);
+    }
+
+    #[test]
+    fn a_folder_named_on_the_command_line_wins_and_is_not_vibelights_own() {
+        let plan = plan(&[], Some(Path::new("elsewhere")), Some(sample_config()));
+        assert_eq!(plan.out, PathBuf::from("elsewhere"));
+        assert!(!plan.owned);
+        assert_eq!(plan.base(), Path::new("elsewhere"));
+        assert_eq!(plan.markdown_dir(), Path::new("elsewhere").join("md"));
     }
 }

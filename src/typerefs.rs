@@ -1,15 +1,26 @@
-//! Finds type paths inside syn nodes and builds text with type references.
+//! Finds type paths inside syn nodes, spells references and raw pointers with
+//! the sigil after the inner type, and builds text with type references.
 
+use std::iter::Peekable;
+use std::mem;
 use std::ops::Range;
+use std::slice;
 
 use proc_macro2::Span;
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Path, PointerMutability, TraitBound, Type, TypePath, TypePtr, TypeReference};
+use syn::{
+    Expr, Macro, Path, PathArguments, PointerMutability, ReturnType, TraitBound, Type,
+    TypeParamBound, TypePath, TypePtr, TypeReference,
+};
 
 use crate::model::{FileId, Loc, ModId, RefId, Seg, Text, TypeRef, Written};
-use crate::source::{SourceFile, normalize, scan};
-use crate::typerefs_edits::{Piece, marked, needs_parens, pieces};
+use crate::source::{Comment, SourceFile, normalize, scan};
+
+/// The word that marks what can change. A reference, a pointer, or a
+/// receiver without it is read-only.
+pub(crate) const MUT: &str = "mut";
 
 /// Returns the byte range a syn node covers in its file.
 pub(crate) fn range_of<T: Spanned + ?Sized>(node: &T, file: &SourceFile) -> Range<usize> {
@@ -21,19 +32,19 @@ pub(crate) fn range_of<T: Spanned + ?Sized>(node: &T, file: &SourceFile) -> Rang
 
 /// A type path found inside a node.
 #[derive(Debug, Clone)]
-pub(crate) struct Found {
+struct Found {
     /// From the path's start to the end of its last segment's name.
-    pub(crate) range: Range<usize>,
+    range: Range<usize>,
     /// The segment names, with any `r#` prefix removed.
-    pub(crate) segments: Vec<String>,
-    pub(crate) global: bool,
+    segments: Vec<String>,
+    global: bool,
 }
 
 /// Collects the type paths and trait-bound paths a node holds, and the edits
 /// that move each reference's and raw pointer's sigil after its inner type.
 pub(crate) struct Finder<'a> {
     file: &'a SourceFile,
-    pub(crate) found: Vec<Found>,
+    found: Vec<Found>,
     /// Source to drop, such as the `&'a mut ` before an inner type.
     cuts: Vec<Range<usize>>,
     /// Text to write where an inner type ends, recorded innermost first so
@@ -95,7 +106,7 @@ impl<'a> Finder<'a> {
             segments: path
                 .segments
                 .iter()
-                .map(|s| strip_raw(&s.ident.to_string()))
+                .map(|s| strip_raw(&s.ident.to_string()).to_owned())
                 .collect(),
             global: path.leading_colon.is_some(),
         });
@@ -137,10 +148,10 @@ impl<'ast> Visit<'ast> for Finder<'_> {
         self.move_sigil(node.star_token.spans[0], &node.elem, marked('*', mutable));
     }
 
-    fn visit_macro(&mut self, _: &'ast syn::Macro) {}
+    fn visit_macro(&mut self, _: &'ast Macro) {}
 
-    fn visit_expr(&mut self, node: &'ast syn::Expr) {
-        if let syn::Expr::Block(_) = node {
+    fn visit_expr(&mut self, node: &'ast Expr) {
+        if let Expr::Block(_) = node {
             return;
         }
         visit::visit_expr(self, node);
@@ -148,8 +159,8 @@ impl<'ast> Visit<'ast> for Finder<'_> {
 }
 
 /// Removes a raw identifier's `r#` prefix.
-pub(crate) fn strip_raw(name: &str) -> String {
-    name.strip_prefix("r#").unwrap_or(name).to_owned()
+pub(crate) fn strip_raw(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
 }
 
 /// The first private-use character, which marks a type reference while a
@@ -224,12 +235,12 @@ impl Slicer<'_> {
         for c in normalized.chars() {
             let code = c as u32;
             if (MARK..MARK + MARKS).contains(&code) {
-                let item = &kept[(code - MARK) as usize];
+                let item = &mut kept[(code - MARK) as usize];
                 let id = self.refs.len();
                 by_mark[(code - MARK) as usize] = id;
                 self.refs.push(TypeRef {
                     text: self.file.clean(item.range.clone()),
-                    path: item.segments.clone(),
+                    path: mem::take(&mut item.segments),
                     global: item.global,
                     module: self.module,
                     generics: self.generics.to_vec(),
@@ -273,8 +284,9 @@ fn raws(
     let mut at = range.start;
     let comments = scan(text, range.clone());
     let mut comment = comments.iter().peekable();
+    let mut gap = String::new();
     for (span, piece) in pieces {
-        let mut gap = String::new();
+        gap.clear();
         push_without_comments(&mut gap, text, at..span.start, &mut comment);
         raw.push_str(&gap);
         rust.push_str(&gap);
@@ -293,11 +305,85 @@ fn raws(
             comment.next();
         }
     }
-    let mut tail = String::new();
-    push_without_comments(&mut tail, text, at..range.end, &mut comment);
-    raw.push_str(&tail);
-    rust.push_str(&tail);
+    gap.clear();
+    push_without_comments(&mut gap, text, at..range.end, &mut comment);
+    raw.push_str(&gap);
+    rust.push_str(&gap);
     (raw, rust)
+}
+
+/// Returns what follows the inner type of a reference or a pointer: the
+/// sigil, after ` mut` when the target can change.
+fn marked(sigil: char, mutable: bool) -> String {
+    if mutable {
+        format!(" {MUT}{sigil}")
+    } else {
+        sigil.to_string()
+    }
+}
+
+/// Tells whether the inner type of a reference or a pointer prints inside
+/// parentheses: a trait object or an `impl` type with a return type or more
+/// than one bound, or a function pointer with a return type. Without them,
+/// the suffix would read as part of the last bound or of the return type.
+fn needs_parens(inner: &Type) -> bool {
+    match inner {
+        Type::TraitObject(object) => ambiguous(&object.bounds),
+        Type::ImplTrait(bounded) => ambiguous(&bounded.bounds),
+        Type::FnPtr(pointer) => matches!(pointer.output, ReturnType::Type(..)),
+        _ => false,
+    }
+}
+
+fn ambiguous<P>(bounds: &Punctuated<TypeParamBound, P>) -> bool {
+    bounds.len() > 1
+        || bounds.iter().any(|bound| match bound {
+            TypeParamBound::Trait(t) => t.path.segments.iter().any(|segment| {
+                matches!(&segment.arguments, PathArguments::Parenthesized(args)
+                    if matches!(args.output, ReturnType::Type(..)))
+            }),
+            _ => false,
+        })
+}
+
+/// One step of building a slice, at a source range.
+enum Piece<'s> {
+    /// The kept type name at this index.
+    Mark(usize),
+    /// Source to drop, such as the `&'a mut ` before an inner type.
+    Cut,
+    /// Text to write where an inner type ends.
+    Insert(&'s str),
+}
+
+/// Orders a slice's type-name marks and reference edits by position. When an
+/// edit falls outside the slice, inside a type name, or across another edit,
+/// every edit is dropped and the slice keeps its source spelling.
+fn pieces<'s>(
+    kept: &[Found],
+    cuts: &[Range<usize>],
+    inserts: &'s [(usize, String)],
+    range: &Range<usize>,
+) -> Vec<(Range<usize>, Piece<'s>)> {
+    let marks = || {
+        kept.iter()
+            .enumerate()
+            .map(|(index, item)| (item.range.clone(), Piece::Mark(index)))
+    };
+    let mut all: Vec<(Range<usize>, Piece<'s>)> = inserts
+        .iter()
+        .map(|(at, suffix)| (*at..*at, Piece::Insert(suffix.as_str())))
+        .chain(cuts.iter().map(|cut| (cut.clone(), Piece::Cut)))
+        .chain(marks())
+        .collect();
+    all.sort_by_key(|(at, _)| at.start);
+    let inside = |at: &Range<usize>| range.start <= at.start && at.end <= range.end;
+    let apart = all.windows(2).all(|pair| pair[0].0.end <= pair[1].0.start);
+    if apart && all.iter().all(|(at, _)| inside(at)) {
+        all
+    } else {
+        marks().collect()
+    }
 }
 
 /// Turns the normalized Rust text back into segments, each mark the
@@ -321,7 +407,7 @@ fn push_without_comments(
     out: &mut String,
     text: &str,
     range: Range<usize>,
-    comments: &mut std::iter::Peekable<std::slice::Iter<'_, crate::source::Comment>>,
+    comments: &mut Peekable<slice::Iter<'_, Comment>>,
 ) {
     let mut at = range.start;
     while let Some(comment) = comments.peek() {
@@ -344,8 +430,9 @@ fn push_without_comments(
 mod tests {
     use super::*;
 
-    fn slice_type(source: &str) -> (String, Vec<String>) {
-        let file = SourceFile::new("a.rs".into(), source);
+    /// Slices the type of `type A = <ty>;`.
+    fn slice(ty: &str) -> (Text, Vec<TypeRef>) {
+        let file = SourceFile::new("a.rs".into(), &format!("type A = {ty};"));
         let item: syn::ItemType = syn::parse_str(&file.text).unwrap();
         let mut refs = Vec::new();
         let mut slicer = Slicer {
@@ -356,45 +443,37 @@ mod tests {
             generics: &[],
         };
         let text = slicer.node(&*item.ty, |f| f.visit_type(&item.ty));
-        let names = refs.iter().map(|r| r.path.join("::")).collect();
-        (text.visible(&refs), names)
+        (text, refs)
     }
 
-    #[test]
-    fn nested_paths_become_references() {
-        let (text, refs) = slice_type("type A = Vec< Block >;");
-        assert_eq!(text, "Vec<Block>");
-        assert_eq!(refs, ["Vec", "Block"]);
-    }
+    const SLICE_CASES: &[(&str, &str, &[&str])] = &[
+        ("Vec< Block >", "Vec<Block>", &["Vec", "Block"]),
+        (
+            "&'a   std::result::Result<\n    Prompt,\n    ParseError,\n>",
+            "std::result::Result<Prompt, ParseError>& 'a",
+            &["std::result::Result", "Prompt", "ParseError"],
+        ),
+        (
+            "Box<dyn Fn(u32) -> Out /* note */ + Send>",
+            "Box<dyn Fn(u32) -> Out + Send>",
+            &["Box", "Fn", "u32", "Out", "Send"],
+        ),
+        ("<T as Trait>::Item", "<T as Trait>::Item", &["T"]),
+    ];
 
     #[test]
-    fn spacing_survives_around_references() {
-        let (text, refs) =
-            slice_type("type A = &'a   std::result::Result<\n    Prompt,\n    ParseError,\n>;");
-        assert_eq!(text, "std::result::Result<Prompt, ParseError>& 'a");
-        assert_eq!(refs, ["std::result::Result", "Prompt", "ParseError"]);
-    }
-
-    #[test]
-    fn bounds_and_comments_inside_types() {
-        let (text, refs) = slice_type("type A = Box<dyn Fn(u32) -> Out /* note */ + Send>;");
-        assert_eq!(text, "Box<dyn Fn(u32) -> Out + Send>");
-        assert_eq!(refs, ["Box", "Fn", "u32", "Out", "Send"]);
+    fn slicing_extracts_text_and_references() {
+        for &(ty, want_text, want_refs) in SLICE_CASES {
+            let (text, refs) = slice(ty);
+            let names: Vec<String> = refs.iter().map(|r| r.path.join("::")).collect();
+            assert_eq!(text.visible(&refs), want_text, "{ty}");
+            assert_eq!(names, want_refs, "{ty}");
+        }
     }
 
     #[test]
     fn the_rust_spelling_keeps_each_sigil_where_it_is_written() {
-        let file = SourceFile::new("a.rs".into(), "type A = &'a mut Vec</* x */ &Block>;");
-        let item: syn::ItemType = syn::parse_str(&file.text).unwrap();
-        let mut refs = Vec::new();
-        let mut slicer = Slicer {
-            file: &file,
-            file_id: 0,
-            refs: &mut refs,
-            module: 0,
-            generics: &[],
-        };
-        let text = slicer.node(&*item.ty, |f| f.visit_type(&item.ty));
+        let (text, refs) = slice("&'a mut Vec</* x */ &Block>");
         assert_eq!(text.visible(&refs), "Vec<Block&> mut& 'a");
         let rust = Text(text.rust().to_vec(), None);
         assert_eq!(rust.visible(&refs), "&'a mut Vec<&Block>");
@@ -403,15 +482,72 @@ mod tests {
             2,
             "each name is one reference in both spellings"
         );
-        let (plain, refs) = slice_type("type A = Vec<Block>;");
-        assert_eq!(plain, "Vec<Block>");
+        let (plain, refs) = slice("Vec<Block>");
+        assert_eq!(plain.visible(&refs), "Vec<Block>");
         assert_eq!(refs.len(), 2);
     }
 
+    const SPELL_CASES: &[(&str, &str)] = &[
+        ("&T", "T&"),
+        ("&mut T", "T mut&"),
+        ("*const T", "T*"),
+        ("*mut T", "T mut*"),
+        ("&Self", "Self&"),
+        ("&'a T", "T& 'a"),
+        ("&'a mut T", "T mut& 'a"),
+        ("&'static str", "str& 'static"),
+        ("&str", "str&"),
+        ("&[T]", "[T]&"),
+        ("&'a mut [T]", "[T] mut& 'a"),
+        ("&dyn Trait", "dyn Trait&"),
+        ("&mut impl Write", "impl Write mut&"),
+        ("&(dyn Trait + Send)", "(dyn Trait + Send)&"),
+        ("*const (dyn A + B)", "(dyn A + B)*"),
+        ("&Vec<&T>", "Vec<T&>&"),
+        ("Box<dyn Fn(&str) -> usize>", "Box<dyn Fn(str&) -> usize>"),
+        ("Pin<&mut Self>", "Pin<Self mut&>"),
+        ("&&T", "T&&"),
+        ("*const *mut T", "T mut**"),
+        ("&'a [&'a mut T]", "[T mut& 'a]& 'a"),
+        ("fn(&str) -> &str", "fn(str&) -> str&"),
+        ("fn(&mut T) -> &mut U", "fn(T mut&) -> U mut&"),
+        ("&'a dyn Fn(&str) -> R", "(dyn Fn(str&) -> R)& 'a"),
+        (
+            "&mut impl FnMut(u8) -> bool",
+            "(impl FnMut(u8) -> bool) mut&",
+        ),
+        ("*const dyn Fn() -> R", "(dyn Fn() -> R)*"),
+        ("&fn(u8) -> u8", "(fn(u8) -> u8)&"),
+        ("&dyn Fn() -> &R", "(dyn Fn() -> R&)&"),
+        ("&mut (dyn A + B)", "(dyn A + B) mut&"),
+        ("&(dyn Fn(&str) -> R + Send)", "(dyn Fn(str&) -> R + Send)&"),
+        ("impl Fn(&T) -> &'a Section", "impl Fn(T&) -> Section& 'a"),
+        ("&dyn Fn(u8)", "dyn Fn(u8)&"),
+        ("&fn(u8)", "fn(u8)&"),
+        ("& /* note */ mut T", "T mut&"),
+        ("Vec<&'a /* note */ str>", "Vec<str& 'a>"),
+        ("Vec<&T /* note */>", "Vec<T&>"),
+        ("a::B<&T>::C", "a::B<&T>::C"),
+    ];
+
     #[test]
-    fn qualified_paths_keep_their_inner_types() {
-        let (text, refs) = slice_type("type A = <T as Trait>::Item;");
-        assert_eq!(text, "<T as Trait>::Item");
-        assert_eq!(refs, ["T"]);
+    fn type_spelling_cases() {
+        for &(ty, expected) in SPELL_CASES {
+            let (text, refs) = slice(ty);
+            assert_eq!(text.visible(&refs), expected, "{ty}");
+        }
+    }
+
+    #[test]
+    fn type_names_inside_stay_links() {
+        let (text, refs) = slice("&mut Vec<&'a Block>");
+        assert_eq!(text.visible(&refs), "Vec<Block& 'a> mut&");
+        let names: Vec<String> = refs.iter().map(|r| r.path.join("::")).collect();
+        assert_eq!(names, ["Vec", "Block"]);
+        assert!(matches!(
+            text.0.as_slice(),
+            [Seg::Ref(0), Seg::Plain(open), Seg::Ref(1), Seg::Plain(close)]
+                if open == "<" && close == "& 'a> mut&"
+        ));
     }
 }

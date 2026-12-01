@@ -5,6 +5,8 @@
 
 use std::fmt::Write as _;
 
+use crate::html::document::instability;
+
 /// The index's file name in the markdown folder.
 pub(crate) const FILE: &str = "index.md";
 
@@ -67,9 +69,8 @@ pub(crate) fn render(entries: &[Entry]) -> String {
              the first of its dependencies in the list that re-exports the item by name, \
              else for the crate that declares it.\n\n",
         );
-        let code = |stem: &str| format!("`{stem}`");
-        for line in entries.iter().filter_map(|entry| uses_line(entry, &code)) {
-            let _ = writeln!(out, "- {line}");
+        for entry in entries {
+            uses_line(&mut out, entry);
         }
     }
     out
@@ -80,33 +81,31 @@ fn crosses(entries: &[Entry]) -> bool {
     entries.iter().any(|entry| !entry.uses.is_empty())
 }
 
-/// Returns an entry's line among the uses between outlines, or none when
-/// it uses no other outline and no other uses it: its name, the outlines
-/// it uses, and the outlines that use it, each with how many items and a
-/// clause left out when its list is empty, then its instability, such as
-/// `engine uses lua (50 items); used by app (1 item); instability 0.50`
-/// when `name` writes each name as it is.
-fn uses_line(entry: &Entry, name: &dyn Fn(&str) -> String) -> Option<String> {
+/// Appends an entry's line among the uses between outlines when it uses
+/// another outline or another uses it: its name, the outlines it uses, and
+/// the outlines that use it, each with how many items and a clause left out
+/// when its list is empty, then its instability.
+fn uses_line(out: &mut String, entry: &Entry) {
     if entry.uses.is_empty() && entry.used_by.is_empty() {
-        return None;
+        return;
     }
-    let mut out = name(&entry.stem);
+    let _ = write!(out, "- `{}`", entry.stem);
     for (label, others) in [("uses", &entry.uses), ("used by", &entry.used_by)] {
         if others.is_empty() {
             continue;
         }
-        let listed: Vec<String> = (others.iter())
-            .map(|(stem, n)| {
-                let noun = if *n == 1 { "item" } else { "items" };
-                format!("{} ({n} {noun})", name(stem))
-            })
-            .collect();
-        let _ = write!(out, " {label} {};", listed.join(", "));
+        let _ = write!(out, " {label} ");
+        for (i, (stem, n)) in others.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            let noun = if *n == 1 { "item" } else { "items" };
+            let _ = write!(out, "`{stem}` ({n} {noun})");
+        }
+        out.push(';');
     }
-    let instability =
-        crate::html::document::body::instability(entry.used_by.len(), entry.uses.len());
-    let _ = write!(out, " instability {instability}");
-    Some(out)
+    let instability = instability(entry.used_by.len(), entry.uses.len());
+    let _ = writeln!(out, " instability {instability}");
 }
 
 #[cfg(test)]

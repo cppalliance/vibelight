@@ -9,12 +9,14 @@
 
 use std::fs;
 
-use crate::config::{MEMBERS, NOTE, garden, goldens, lines, names, vibelight_in};
-use crate::support::{has_ext, read_plain, read_run};
+use crate::config::{MEMBERS, NOTE, garden};
+use crate::support::{
+    file_text, goldens_of, html_pages, lines, names, read_plain, read_run, vibelight_in,
+};
 
 /// The garden's goldens, less the files of the crates named.
 fn goldens_without(stems: &[&str]) -> Vec<(String, String)> {
-    goldens()
+    goldens_of("garden")
         .into_iter()
         .filter(|(name, _)| {
             !stems
@@ -22,23 +24,6 @@ fn goldens_without(stems: &[&str]) -> Vec<(String, String)> {
                 .any(|stem| name.starts_with(&format!("{stem}.")))
         })
         .collect()
-}
-
-/// The HTML pages among a run's files.
-fn pages(files: Vec<(String, String)>) -> Vec<(String, String)> {
-    files
-        .into_iter()
-        .filter(|(name, _)| has_ext(name, "html"))
-        .collect()
-}
-
-/// Returns the text of one file of a run.
-fn text<'f>(files: &'f [(String, String)], name: &str) -> &'f str {
-    &files
-        .iter()
-        .find(|(file, _)| file == name)
-        .unwrap_or_else(|| panic!("{name} is written"))
-        .1
 }
 
 #[test]
@@ -53,8 +38,9 @@ fn a_workspace_run_without_one_member_changes_no_other_page_and_only_its_leads()
         names(&less),
         ["alpha.html", "alpha.md", "beta.html", "beta.md"]
     );
+    let without_facade = goldens_without(&["facade"]);
     assert!(
-        pages(less.clone()) == pages(goldens_without(&["facade"])),
+        html_pages(&less) == html_pages(&without_facade),
         "a kept page changed"
     );
     fs::write(repo.join("vibelight.toml"), MEMBERS).unwrap();
@@ -68,22 +54,22 @@ fn a_workspace_run_without_one_member_changes_no_other_page_and_only_its_leads()
         .cloned()
         .collect();
     assert!(
-        pages(kept) == pages(less.clone()),
+        html_pages(&kept) == html_pages(&less),
         "the exclude changed a page it kept"
     );
     let cross = "{\"k\":\"lead\",\"id\":\"one-observed-trait-impl\",\"mode\":\"resolved\",\
                  \"subjects\":[\"Reads\",\"::facade::Panel\"],";
-    let with = text(&all, "alpha.md");
+    let with = file_text(&all, "alpha.md");
     assert!(with.contains(cross), "{with}");
     assert!(with.contains("\"reexported_by\":[\"::facade\"],\"crates\":[\"facade\"]"));
-    let without = text(&less, "alpha.md");
+    let without = file_text(&less, "alpha.md");
     assert!(!without.contains("facade"), "{without}");
     assert!(
         without.contains("\"subjects\":[\"Meter\",\"Meter::gauge\",\"Meter::stray\","),
         "without facade, nothing names Meter: {without}"
     );
-    assert!(text(&all, "beta.md").contains("\"crates\":[\"alpha\",\"facade\"]"));
-    assert!(text(&less, "beta.md").contains("\"crates\":[\"alpha\"]"));
+    assert!(file_text(&all, "beta.md").contains("\"crates\":[\"alpha\",\"facade\"]"));
+    assert!(file_text(&less, "beta.md").contains("\"crates\":[\"alpha\"]"));
 }
 
 #[test]
@@ -148,7 +134,7 @@ fn an_excluded_crate_is_not_followed_through() {
         names(&out),
         ["beta.html", "beta.md", "facade.html", "facade.md"]
     );
-    let facade = text(&out, "facade.html");
+    let facade = file_text(&out, "facade.html");
     assert!(
         facade.contains(
             "<li><a class=\"cross\" href=\"beta.html#type.beta.parts.Gauge\">Gauge</a> \
@@ -206,7 +192,7 @@ fn a_glob_that_matches_no_crate_is_a_note_and_removes_nothing() {
         ]
     );
     assert!(
-        read_plain(&repo.join("out")) == goldens(),
+        read_plain(&repo.join("out")) == goldens_of("garden"),
         "a mistyped glob changed a file"
     );
 }

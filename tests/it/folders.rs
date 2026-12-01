@@ -7,8 +7,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::config::{MEMBERS, NOTE, garden, lines, names, vibelight_in};
-use crate::support::{markdown, read_run};
+use crate::config::{MEMBERS, NOTE, garden};
+use crate::support::{lines, markdown, names, read_run, vibelight_in};
 
 /// A path below the repository, written the way the notes print it.
 fn shown(parts: &[&str]) -> String {

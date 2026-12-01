@@ -3,9 +3,8 @@
 //! the module a `pub(in path)` names, and the module an impl is written in.
 
 use crate::access::{Access, covers, join, written};
-use crate::analysis::AnalysisRun;
-use crate::analysis::items::{ItemId, ItemRef};
 use crate::analysis::tests::{MANIFEST, fixture, run};
+use crate::analysis::{AnalysisRun, ItemId, ItemRef};
 use crate::model::{Crate, DeclId, ModId, ValueRef, Vis};
 
 fn module(krate: &Crate, path: &str) -> ModId {

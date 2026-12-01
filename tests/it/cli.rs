@@ -4,8 +4,8 @@
 use std::fs;
 
 use crate::support::{
-    copy_dir, fixture_names, fixtures, input_of, markdown, outputs, read_run, run, rust_files,
-    vibelight,
+    copy_dir, fixture_names, fixtures, input_of, lines, markdown, names, outputs, page, read_pages,
+    read_run, run, rust_files, vibelight_in, write_crate,
 };
 
 #[test]
@@ -63,7 +63,7 @@ fn a_missing_output_folder_is_created_and_files_are_overwritten() {
          \"root\":\""
     ));
     assert!(
-        (crate::support::read_pages(&out).iter()).any(|(name, _)| name == "structs.html"),
+        (read_pages(&out).iter()).any(|(name, _)| name == "structs.html"),
         "the HTML file is in the folder itself"
     );
     assert!(
@@ -104,7 +104,7 @@ fn the_markdown_index_reports_each_outline_size_and_the_overview_lists_each_page
     let out = tmp.path().join("out");
     assert!(run(&fixtures().join("multi"), &out).status.success());
     let index = fs::read_to_string(markdown(&out).join("index.md")).expect("the index was written");
-    let page = crate::support::page(&out, "index");
+    let page = page(&out, "index");
     for stem in ["multi", "multi-cli"] {
         let bytes = fs::read(markdown(&out).join(format!("{stem}.md")))
             .expect("the outline was written")
@@ -128,20 +128,17 @@ fn the_markdown_index_reports_each_outline_size_and_the_overview_lists_each_page
 fn a_custom_lib_path_is_read_from_the_manifest() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let dir = tmp.path().join("custom");
-    fs::create_dir_all(dir.join("lib")).expect("a folder can be made");
-    fs::write(
-        dir.join("Cargo.toml"),
-        "[package]\nname = \"custom\"\n[lib]\nname = \"core-x\"\npath = \"lib/top.rs\"\n",
-    )
-    .expect("a manifest can be written");
-    fs::write(
-        dir.join("lib").join("top.rs"),
-        "//! Top.\n\n/// A thing.\npub struct Thing;\n",
-    )
-    .expect("a file can be written");
+    write_crate(
+        &dir,
+        "custom",
+        "[lib]\nname = \"core-x\"\npath = \"lib/top.rs\"\n",
+        &[(
+            "lib/top.rs",
+            "//! Top.\n\n/// A thing.\npub struct Thing;\n",
+        )],
+    );
     let written = outputs(&dir);
-    let names: Vec<&str> = written.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["core_x.html", "core_x.md"]);
+    assert_eq!(names(&written), ["core_x.html", "core_x.md"]);
     assert!(
         written[1]
             .1
@@ -170,10 +167,7 @@ fn unusable_input_exits_with_1() {
 #[test]
 fn usage_errors_keep_clap_exit_code() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
-    let result = vibelight()
-        .current_dir(tmp.path())
-        .output()
-        .expect("the binary runs");
+    let result = vibelight_in(tmp.path(), &[]);
     assert_eq!(result.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(
@@ -181,11 +175,7 @@ fn usage_errors_keep_clap_exit_code() {
         "{stderr}"
     );
     for removed in ["--facts", "--workspace", "--check", "--no-source-links"] {
-        let result = vibelight()
-            .args([".", removed])
-            .current_dir(tmp.path())
-            .output()
-            .expect("the binary runs");
+        let result = vibelight_in(tmp.path(), &[".", removed]);
         assert_eq!(result.status.code(), Some(2), "{removed}");
     }
 }
@@ -195,23 +185,26 @@ fn warnings_name_file_and_line_and_end_with_a_count() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let result = run(&fixtures().join("unparsable"), tmp.path());
     assert!(result.status.success());
-    let stderr = String::from_utf8(result.stderr).expect("stderr is UTF-8");
-    let lines: Vec<&str> = stderr.lines().collect();
+    let stderr = lines(&result.stderr);
     assert!(
-        lines
+        stderr
             .iter()
             .any(|l| l.starts_with("warning: src/broken.rs:1: cannot parse")),
-        "{stderr}"
+        "{stderr:?}"
     );
     assert!(
-        lines.contains(&"warning: src/lib.rs:9: unsupported verbatim impl item"),
-        "{stderr}"
+        stderr
+            .iter()
+            .any(|l| l == "warning: src/lib.rs:9: unsupported verbatim impl item"),
+        "{stderr:?}"
     );
     assert!(
-        lines.contains(&"warning: src/lib.rs:15: unsupported verbatim item"),
-        "{stderr}"
+        stderr
+            .iter()
+            .any(|l| l == "warning: src/lib.rs:15: unsupported verbatim item"),
+        "{stderr:?}"
     );
-    assert_eq!(lines.last(), Some(&"3 warnings"));
+    assert_eq!(stderr.last().map(String::as_str), Some("3 warnings"));
 }
 
 #[test]
@@ -219,9 +212,8 @@ fn spellings_add_one_warning_line_only_when_an_item_has_two_spellings() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let result = run(&fixtures().join("spellings"), &tmp.path().join("two"));
     assert!(result.status.success());
-    let stderr = String::from_utf8(result.stderr).expect("stderr is UTF-8");
     assert_eq!(
-        stderr.lines().collect::<Vec<_>>(),
+        lines(&result.stderr),
         [
             "warning: 6 items written more than one way; see spelling records",
             "1 warning"

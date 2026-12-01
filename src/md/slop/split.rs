@@ -11,15 +11,14 @@
 //! `ops.2`. A location and a lead's subject are never cut.
 
 use std::cmp::Reverse;
-use std::fmt;
+use std::fmt::Write as _;
 use std::mem;
 
-use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::ser::SerializeMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use crate::md::slop::schema::{MoreRecord, Record};
+use crate::md::slop::Obj;
 
 /// The widest line an outline writes, in characters.
 pub(crate) const LINE_CAP: usize = 900;
@@ -48,7 +47,7 @@ impl Node {
     pub(crate) fn get(&self, key: &str) -> Option<&Node> {
         match self {
             Node::Map(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
+            Node::Text(_) | Node::Scalar(_) | Node::List(_) => None,
         }
     }
 
@@ -56,7 +55,7 @@ impl Node {
     pub(crate) fn text(&self) -> Option<&str> {
         match self {
             Node::Text(text) => Some(text),
-            _ => None,
+            Node::Scalar(_) | Node::List(_) | Node::Map(_) => None,
         }
     }
 }
@@ -78,76 +77,15 @@ impl Serialize for Node {
     }
 }
 
-impl<'de> Deserialize<'de> for Node {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Node, D::Error> {
-        deserializer.deserialize_any(NodeVisitor)
-    }
-}
-
-/// Reads a [`Node`], keeping its keys in the order they come.
-struct NodeVisitor;
-
-impl<'de> Visitor<'de> for NodeVisitor {
-    type Value = Node;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a JSON value")
-    }
-
-    fn visit_bool<E: de::Error>(self, v: bool) -> Result<Node, E> {
-        Ok(Node::Scalar(Value::Bool(v)))
-    }
-
-    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Node, E> {
-        Ok(Node::Scalar(Value::from(v)))
-    }
-
-    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Node, E> {
-        Ok(Node::Scalar(Value::from(v)))
-    }
-
-    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Node, E> {
-        Ok(Node::Scalar(Value::from(v)))
-    }
-
-    fn visit_str<E: de::Error>(self, v: &str) -> Result<Node, E> {
-        Ok(Node::Text(v.to_owned()))
-    }
-
-    fn visit_string<E: de::Error>(self, v: String) -> Result<Node, E> {
-        Ok(Node::Text(v))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Node, E> {
-        Ok(Node::Scalar(Value::Null))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Node, A::Error> {
-        let mut items = Vec::new();
-        while let Some(item) = seq.next_element()? {
-            items.push(item);
-        }
-        Ok(Node::List(items))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Node, A::Error> {
-        let mut entries = Vec::new();
-        while let Some(entry) = map.next_entry()? {
-            entries.push(entry);
-        }
-        Ok(Node::Map(entries))
-    }
-}
-
 /// Returns what names a record's `more` records: its `path`, a lead's
 /// first subject, or else its kind; and its `id`, when it has one.
-pub(crate) fn owner(record: &Node) -> (String, Option<String>) {
-    let text = |key: &str| record.get(key).and_then(Node::text).map(str::to_owned);
-    let subject = match record.get("subjects") {
-        Some(Node::List(items)) => items.first().and_then(Node::text).map(str::to_owned),
-        _ => None,
+pub(crate) fn owner(record: &Node) -> (&str, Option<&str>) {
+    let text = |key: &str| record.get(key).and_then(Node::text);
+    let subject = || match record.get("subjects") {
+        Some(Node::List(items)) => items.first().and_then(Node::text),
+        Some(Node::Text(_) | Node::Scalar(_) | Node::Map(_)) | None => None,
     };
-    let path = text("path").or(subject).or_else(|| text("k"));
+    let path = text("path").or_else(subject).or_else(|| text("k"));
     (path.unwrap_or_default(), text("id"))
 }
 
@@ -165,6 +103,30 @@ fn quoted(text: &str) -> usize {
     2 + text.chars().map(escaped).sum::<usize>()
 }
 
+/// Returns how many characters a JSON scalar prints in.
+fn scalar_width(value: &Value) -> usize {
+    match value {
+        Value::Null | Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                if u == 0 { 1 } else { (u.ilog10() as usize) + 1 }
+            } else if let Some(i) = n.as_i64() {
+                let mag = i.unsigned_abs();
+                let digits = if mag == 0 {
+                    1
+                } else {
+                    (mag.ilog10() as usize) + 1
+                };
+                usize::from(i < 0) + digits
+            } else {
+                n.to_string().len()
+            }
+        }
+        _ => value.to_string().len(),
+    }
+}
+
 /// Returns how many characters `node` prints in as the value of `key`, or
 /// as an element of the array under `key`, with each source line counted
 /// as at least [`LINE_DIGITS`] digits.
@@ -175,8 +137,8 @@ fn width(node: &Node, key: &str) -> usize {
             quoted(text) + LINE_DIGITS.saturating_sub(digits)
         }
         Node::Text(text) => quoted(text),
-        Node::Scalar(value) if key == "line" => value.to_string().len().max(LINE_DIGITS),
-        Node::Scalar(value) => value.to_string().len(),
+        Node::Scalar(value) if key == "line" => scalar_width(value).max(LINE_DIGITS),
+        Node::Scalar(value) => scalar_width(value),
         Node::List(items) => {
             1 + items
                 .iter()
@@ -273,15 +235,6 @@ enum Body {
     Text(String),
 }
 
-/// Joins a field path and one more step.
-fn step(field: &str, next: &str) -> String {
-    if field.is_empty() {
-        next.to_owned()
-    } else {
-        format!("{field}.{next}")
-    }
-}
-
 /// Cuts `node`, the value of `key` at `field` below the owner, until it
 /// prints in `room` characters or nothing is left to cut, and pushes what
 /// it takes off to `rests`, field by field in the map's order. A map cuts
@@ -290,7 +243,7 @@ fn step(field: &str, next: &str) -> String {
 /// widest fields, as far as they must. A string keeps at least one
 /// character and an array at least one element, which is cut itself when
 /// it alone is too wide and [`divisible`].
-fn shrink(node: &mut Node, key: &str, room: usize, field: &str, rests: &mut Vec<Rest>) {
+fn shrink(node: &mut Node, key: &str, room: usize, field: &mut String, rests: &mut Vec<Rest>) {
     if width(node, key) <= room {
         return;
     }
@@ -298,9 +251,8 @@ fn shrink(node: &mut Node, key: &str, room: usize, field: &str, rests: &mut Vec<
         Node::Text(text) => {
             let rest = text.split_off(cut(text, room.saturating_sub(2)));
             if !rest.is_empty() {
-                let field = field.to_owned();
                 rests.push(Rest {
-                    field,
+                    field: field.clone(),
                     start: 0,
                     body: Body::Text(rest),
                 });
@@ -320,12 +272,17 @@ fn shrink(node: &mut Node, key: &str, room: usize, field: &str, rests: &mut Vec<
             let tail = items.split_off(keep);
             let first = items.first_mut().filter(|first| divisible(first, key));
             if let Some(first) = first.filter(|_| used > room) {
-                shrink(first, key, room.saturating_sub(2), &step(field, "0"), rests);
+                let saved = field.len();
+                if !field.is_empty() {
+                    field.push('.');
+                }
+                field.push('0');
+                shrink(first, key, room.saturating_sub(2), field, rests);
+                field.truncate(saved);
             }
             if !tail.is_empty() {
-                let field = field.to_owned();
                 rests.push(Rest {
-                    field,
+                    field: field.clone(),
                     start: keep,
                     body: Body::Items(tail),
                 });
@@ -333,16 +290,19 @@ fn shrink(node: &mut Node, key: &str, room: usize, field: &str, rests: &mut Vec<
         }
         Node::Map(entries) => {
             let mut done: Vec<(usize, Vec<Rest>)> = Vec::new();
+            let mut open: Vec<usize> = Vec::new();
             loop {
                 let total = map_width(entries);
                 if total <= room {
                     break;
                 }
                 let need = total - room;
-                let open: Vec<usize> = (0..entries.len())
-                    .filter(|&i| done.iter().all(|(j, _)| *j != i))
-                    .filter(|&i| cuttable(&entries[i].0, &entries[i].1))
-                    .collect();
+                open.clear();
+                open.extend(
+                    (0..entries.len())
+                        .filter(|&i| done.iter().all(|(j, _)| *j != i))
+                        .filter(|&i| cuttable(&entries[i].0, &entries[i].1)),
+                );
                 let wide = |i: usize| width(&entries[i].1, &entries[i].0);
                 let Some(&i) = open.iter().max_by_key(|&&i| (wide(i), Reverse(i))) else {
                     break;
@@ -357,7 +317,13 @@ fn shrink(node: &mut Node, key: &str, room: usize, field: &str, rests: &mut Vec<
                 }
                 let (k, v) = &mut entries[i];
                 let mut taken = Vec::new();
-                shrink(v, k, keep, &step(field, k), &mut taken);
+                let saved = field.len();
+                if !field.is_empty() {
+                    field.push('.');
+                }
+                field.push_str(k);
+                shrink(v, k, keep, field, &mut taken);
+                field.truncate(saved);
                 done.push((i, taken));
             }
             done.sort_by_key(|(i, _)| *i);
@@ -378,19 +344,21 @@ struct Parts {
 
 impl Parts {
     /// Returns the next part, which continues `field` with `body`.
-    fn record(&self, field: &str, body: Body) -> Record {
-        let (items, text) = match body {
-            Body::Items(items) => (Some(items), None),
-            Body::Text(text) => (None, Some(text)),
-        };
-        Record::More(MoreRecord {
-            path: self.path.clone(),
-            id: self.id.clone(),
-            field: field.to_owned(),
-            part: self.part + 1,
-            items,
-            text,
-        })
+    fn record(&self, field: &str, body: Body) -> Node {
+        let mut obj = Obj::new("more");
+        obj.str("path", &self.path)
+            .opt_str("id", self.id.as_deref())
+            .str("field", field)
+            .num("part", self.part + 1);
+        match body {
+            Body::Items(items) => {
+                obj.list("items", items);
+            }
+            Body::Text(text) => {
+                obj.str("text", text);
+            }
+        }
+        obj.build()
     }
 
     /// Returns how wide the next part is with nothing in it.
@@ -428,11 +396,11 @@ impl Parts {
                 }
             }
             Body::Items(items) => {
-                let key = field.rsplit('.').next().unwrap_or_default().to_owned();
+                let key = field.rsplit('.').next().unwrap_or_default();
                 let mut chunk: Vec<Node> = Vec::new();
                 let mut used = 0;
                 for (index, mut item) in (rest.start..).zip(items) {
-                    let wide = width(&item, &key);
+                    let wide = width(&item, key);
                     if !chunk.is_empty() && self.frame(&field, false)? + used + 1 + wide > LINE_CAP
                     {
                         self.push(&field, Body::Items(mem::take(&mut chunk)))?;
@@ -441,9 +409,14 @@ impl Parts {
                     let room = LINE_CAP.saturating_sub(self.frame(&field, false)?);
                     if chunk.is_empty() && wide > room {
                         let mut nested = Vec::new();
-                        if divisible(&item, &key) {
-                            let at = step(&field, &index.to_string());
-                            shrink(&mut item, &key, room, &at, &mut nested);
+                        if divisible(&item, key) {
+                            let mut at = String::with_capacity(field.len() + 6);
+                            if !field.is_empty() {
+                                at.push_str(&field);
+                                at.push('.');
+                            }
+                            let _ = write!(at, "{index}");
+                            shrink(&mut item, key, room, &mut at, &mut nested);
                         }
                         self.push(&field, Body::Items(vec![item]))?;
                         for rest in nested {
@@ -469,19 +442,15 @@ impl Parts {
 ///
 /// # Errors
 /// Returns the error of a record that cannot be written as JSON.
-pub(crate) fn lines(record: &Record) -> serde_json::Result<Vec<String>> {
-    let line = serde_json::to_string(record)?;
-    // Counting source lines as wider at most doubles a line's width.
-    if line.len() * 2 <= LINE_CAP {
-        return Ok(vec![line]);
-    }
-    let mut node: Node = serde_json::from_str(&line)?;
+pub(crate) fn lines(mut node: Node) -> serde_json::Result<Vec<String>> {
     if width(&node, "") <= LINE_CAP {
-        return Ok(vec![line]);
+        return Ok(vec![serde_json::to_string(&node)?]);
     }
     let (path, id) = owner(&node);
+    let (path, id) = (path.to_owned(), id.map(str::to_owned));
     let mut rests = Vec::new();
-    shrink(&mut node, "", LINE_CAP, "", &mut rests);
+    let mut field = String::new();
+    shrink(&mut node, "", LINE_CAP, &mut field, &mut rests);
     let mut parts = Parts {
         path,
         id,

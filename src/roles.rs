@@ -150,12 +150,14 @@ pub(crate) fn of(
             (uses[t].keys().copied())
                 .filter(|&m| each[m] == Role::Implementation)
                 .filter(|&m| {
-                    let holders: Vec<usize> =
-                        (0..n).filter(|&f| families[f].contains_key(&m)).collect();
-                    !holders.is_empty()
-                        && !holders
-                            .iter()
-                            .any(|&f| f == t || families[f].contains_key(&t))
+                    let mut has_holder = false;
+                    for f in (0..n).filter(|&f| families[f].contains_key(&m)) {
+                        has_holder = true;
+                        if f == t || families[f].contains_key(&t) {
+                            return false;
+                        }
+                    }
+                    has_holder
                 })
                 .collect()
         })
@@ -224,7 +226,11 @@ fn count(surface: &[Entry]) -> Counts {
                 counts.items += 1;
                 *counts.from.entry(to.krate).or_default() += 1;
             }
-            _ => counts.items += 1,
+            Kind::Decl(_)
+            | Kind::Function(_)
+            | Kind::Value(_)
+            | Kind::Macro(_)
+            | Kind::Unlinked(_) => counts.items += 1,
         }
     }
     counts

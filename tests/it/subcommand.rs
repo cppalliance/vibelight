@@ -1,11 +1,15 @@
 //! Runs the `cargo-vibelight` binary, which makes `cargo vibelight` work: it
 //! must pass a run through to its sibling `vibelight` and keep its exit code.
 
+use std::env;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::{markdown, read_pages, write_crate};
+
 /// The `vibelight` binary cargo built beside the shim, which the shim runs.
-fn tool() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_BIN_EXE_cargo-vibelight")).with_file_name(if cfg!(windows) {
+fn tool() -> PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_cargo-vibelight")).with_file_name(if cfg!(windows) {
         "vibelight.exe"
     } else {
         "vibelight"
@@ -64,17 +68,12 @@ fn the_shim_keeps_the_exit_code_of_the_tool() {
 fn the_shim_passes_a_run_through_to_the_tool() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let crate_dir = tmp.path().join("demo");
-    std::fs::create_dir_all(crate_dir.join("src")).expect("a fixture folder can be made");
-    std::fs::write(
-        crate_dir.join("Cargo.toml"),
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-    )
-    .expect("a manifest is writable");
-    std::fs::write(
-        crate_dir.join("src/lib.rs"),
-        "//! Demo.\npub fn f() -> u8 { 1 }\n",
-    )
-    .expect("a source file is writable");
+    write_crate(
+        &crate_dir,
+        "demo",
+        "version = \"0.1.0\"\n",
+        &[("src/lib.rs", "//! Demo.\npub fn f() -> u8 { 1 }\n")],
+    );
     let out_dir = tmp.path().join("out");
     let out = Command::new(env!("CARGO_BIN_EXE_cargo-vibelight"))
         .args(["vibelight"])
@@ -82,7 +81,7 @@ fn the_shim_passes_a_run_through_to_the_tool() {
         .arg("-o")
         .arg(&out_dir)
         .env("SOURCE_DATE_EPOCH", "1767225600")
-        .current_dir(std::env::temp_dir())
+        .current_dir(env::temp_dir())
         .output()
         .expect("the shim runs");
     assert!(
@@ -91,11 +90,11 @@ fn the_shim_passes_a_run_through_to_the_tool() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        crate::support::markdown(&out_dir).join("demo.md").is_file(),
+        markdown(&out_dir).join("demo.md").is_file(),
         "the run wrote its outline"
     );
     assert!(
-        (crate::support::read_pages(&out_dir).iter()).any(|(name, _)| name == "demo.html"),
+        (read_pages(&out_dir).iter()).any(|(name, _)| name == "demo.html"),
         "the run wrote its page"
     );
 }

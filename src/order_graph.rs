@@ -60,6 +60,8 @@ pub(crate) fn place(
         left,
         placed: Vec::new(),
         emitted: vec![false; count],
+        seen: BTreeMap::new(),
+        position: 0,
     };
     for root in roots {
         placer.emit(root);
@@ -88,6 +90,11 @@ struct Placer<'a, P: Fn(DeclId, DeclId) -> Ordering> {
     left: Vec<usize>,
     placed: Vec<DeclId>,
     emitted: Vec<bool>,
+    /// Maps each declaration to the position of its first mention in `placed`.
+    seen: BTreeMap<DeclId, usize>,
+    /// Next mention position, incremented monotonically for each mention of
+    /// every placed declaration.
+    position: usize,
 }
 
 impl<P: Fn(DeclId, DeclId) -> Ordering> Placer<'_, P> {
@@ -107,19 +114,27 @@ impl<P: Fn(DeclId, DeclId) -> Ordering> Placer<'_, P> {
 
     /// Places the members of one group, each next one the one first named
     /// by the blocks placed so far, and returns them in that order.
-    fn place_members(&mut self, g: usize) -> Vec<DeclId> {
-        let mut remaining = self.graph.groups[g].clone();
-        let mut members = Vec::new();
+    fn place_members(&mut self, group: usize) -> Vec<DeclId> {
+        let mut remaining = self.graph.groups[group].clone();
+        let mut members = Vec::with_capacity(remaining.len());
         while !remaining.is_empty() {
-            let seen = first_seen(&self.placed, self.graph.mentions);
-            remaining.sort_by(|&a, &b| match (seen.get(&a), seen.get(&b)) {
-                (Some(x), Some(y)) => x.cmp(y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => (self.path_cmp)(a, b),
-            });
-            let next = remaining.remove(0);
+            let best = (0..remaining.len())
+                .min_by(|&i, &j| {
+                    let (a, b) = (remaining[i], remaining[j]);
+                    match (self.seen.get(&a), self.seen.get(&b)) {
+                        (Some(first), Some(second)) => first.cmp(second),
+                        (Some(_), None) => Ordering::Less,
+                        (None, Some(_)) => Ordering::Greater,
+                        (None, None) => (self.path_cmp)(a, b).then_with(|| a.cmp(&b)),
+                    }
+                })
+                .unwrap_or(0);
+            let next = remaining.swap_remove(best);
             self.placed.push(next);
+            for &t in &self.graph.mentions[next] {
+                self.seen.entry(t).or_insert(self.position);
+                self.position += 1;
+            }
             members.push(next);
         }
         members
@@ -138,25 +153,11 @@ pub(crate) fn first_by_path(
         .unwrap_or(0)
 }
 
-/// Maps each declaration to the position of its first mention when the
-/// placed blocks are read top to bottom.
-fn first_seen(placed: &[DeclId], mentions: &[Vec<DeclId>]) -> BTreeMap<DeclId, usize> {
-    let mut seen = BTreeMap::new();
-    let mut position = 0;
-    for &d in placed {
-        for &t in &mentions[d] {
-            seen.entry(t).or_insert(position);
-            position += 1;
-        }
-    }
-    seen
-}
-
 /// Counts the declarations a group reaches through naming, its own members
 /// left out.
 pub(crate) fn reach(members: &[DeclId], out: &[BTreeSet<DeclId>]) -> usize {
-    let own: BTreeSet<DeclId> = members.iter().copied().collect();
-    let mut seen: BTreeSet<DeclId> = own.clone();
+    let mut seen: BTreeSet<DeclId> = members.iter().copied().collect();
+    let own_len = seen.len();
     let mut stack: Vec<DeclId> = members.to_vec();
     while let Some(d) = stack.pop() {
         for &t in &out[d] {
@@ -165,7 +166,7 @@ pub(crate) fn reach(members: &[DeclId], out: &[BTreeSet<DeclId>]) -> usize {
             }
         }
     }
-    seen.difference(&own).count()
+    seen.len() - own_len
 }
 
 /// Finds the strongly connected components among `nodes` (Tarjan).
@@ -270,60 +271,54 @@ mod tests {
         place(&graph, &root_cmp, path_cmp)
     }
 
-    #[test]
-    fn a_chain_goes_in_order() {
-        assert_eq!(sequence(3, &[(0, 1), (1, 2)], &[0, 1, 2]), [0, 1, 2]);
-    }
+    type SequenceCase = (&'static str, &'static [(usize, usize)], &'static [usize]);
+
+    const SEQUENCE_CASES: &[SequenceCase] = &[
+        ("chain", &[(0, 1), (1, 2)], &[0, 1, 2]),
+        (
+            "single user follows",
+            &[(0, 1), (0, 2), (1, 3)],
+            &[0, 1, 3, 2],
+        ),
+        ("shared child first", &[(0, 1), (0, 2), (1, 2)], &[0, 1, 2]),
+        ("shared parent first", &[(0, 2), (0, 1), (1, 2)], &[0, 1, 2]),
+        (
+            "shared deepest user",
+            &[(0, 1), (0, 3), (1, 2), (2, 3)],
+            &[0, 1, 2, 3],
+        ),
+        (
+            "diamond base",
+            &[(0, 1), (0, 2), (1, 3), (2, 3)],
+            &[0, 1, 2, 3],
+        ),
+        (
+            "roots by reach",
+            &[(0, 1), (2, 3), (2, 4), (5, 6)],
+            &[2, 3, 4, 0, 1, 5, 6],
+        ),
+        ("siblings mention order", &[(0, 2), (0, 1)], &[0, 2, 1]),
+        ("cycle first-named", &[(0, 2), (2, 1), (1, 2)], &[0, 2, 1]),
+        (
+            "top cycle least reach",
+            &[(0, 1), (1, 0), (2, 3)],
+            &[2, 3, 0, 1],
+        ),
+        (
+            "disconnected + isolated",
+            &[(3, 4), (0, 1)],
+            &[0, 1, 3, 4, 2],
+        ),
+        ("self-loop on root", &[(0, 0), (0, 1), (1, 2)], &[0, 1, 2]),
+        ("isolated self-loops", &[(0, 0), (1, 1)], &[0, 1]),
+    ];
 
     #[test]
-    fn a_type_with_one_user_follows_it_directly() {
-        let edges = [(0, 1), (0, 2), (1, 3)];
-        assert_eq!(sequence(4, &edges, &[0, 1, 2, 3]), [0, 1, 3, 2]);
-    }
-
-    #[test]
-    fn a_type_shared_by_a_parent_and_its_child_follows_the_child() {
-        let edges = [(0, 1), (0, 2), (1, 2)];
-        assert_eq!(sequence(3, &edges, &[0, 1, 2]), [0, 1, 2]);
-        let edges = [(0, 2), (0, 1), (1, 2)];
-        assert_eq!(sequence(3, &edges, &[0, 1, 2]), [0, 1, 2]);
-    }
-
-    #[test]
-    fn a_shared_type_follows_the_last_of_its_users_however_deep() {
-        let edges = [(0, 1), (0, 3), (1, 2), (2, 3)];
-        assert_eq!(sequence(4, &edges, &[0, 1, 2, 3]), [0, 1, 2, 3]);
-    }
-
-    #[test]
-    fn a_diamond_puts_the_base_after_both_branches() {
-        let edges = [(0, 1), (0, 2), (1, 3), (2, 3)];
-        assert_eq!(sequence(4, &edges, &[0, 1, 2, 3]), [0, 1, 2, 3]);
-    }
-
-    #[test]
-    fn roots_go_by_reach_then_by_number() {
-        let edges = [(0, 1), (2, 3), (2, 4), (5, 6)];
-        let nodes = [0, 1, 2, 3, 4, 5, 6];
-        assert_eq!(sequence(7, &edges, &nodes), [2, 3, 4, 0, 1, 5, 6]);
-    }
-
-    #[test]
-    fn siblings_follow_the_order_their_owner_names_them() {
-        let edges = [(0, 2), (0, 1)];
-        assert_eq!(sequence(3, &edges, &[0, 1, 2]), [0, 2, 1]);
-    }
-
-    #[test]
-    fn a_cycle_is_placed_together_in_the_order_it_is_first_named() {
-        let edges = [(0, 2), (2, 1), (1, 2)];
-        assert_eq!(sequence(3, &edges, &[0, 1, 2]), [0, 2, 1]);
-    }
-
-    #[test]
-    fn a_cycle_at_the_top_is_a_root_that_reaches_least() {
-        let edges = [(0, 1), (1, 0), (2, 3)];
-        assert_eq!(sequence(4, &edges, &[0, 1, 2, 3]), [2, 3, 0, 1]);
+    fn sequence_cases() {
+        for &(label, edges, expected) in SEQUENCE_CASES {
+            let nodes: Vec<usize> = (0..expected.len()).collect();
+            assert_eq!(sequence(expected.len(), edges, &nodes), expected, "{label}");
+        }
     }
 
     #[test]
@@ -336,12 +331,14 @@ mod tests {
 
     #[test]
     fn cycles_form_one_group_and_reach_skips_members() {
-        let mut out = vec![BTreeSet::new(); 3];
-        for (a, b) in [(0, 1), (1, 0), (1, 2)] {
+        let mut out = vec![BTreeSet::new(); 4];
+        for (a, b) in [(0, 1), (1, 0), (1, 2), (3, 3)] {
             out[a].insert(b);
         }
-        let groups = strongly_connected(3, &out, &[0, 1, 2]);
+        let groups = strongly_connected(4, &out, &[0, 1, 2, 3]);
         assert!(groups.contains(&vec![0, 1]));
+        assert!(groups.contains(&vec![3]));
         assert_eq!(reach(&[0, 1], &out), 1);
+        assert_eq!(reach(&[3], &out), 0);
     }
 }

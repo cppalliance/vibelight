@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, absolute};
 
 use anyhow::{Context, Result};
 use toml::{Table, Value};
@@ -58,8 +58,7 @@ pub(crate) fn read(path: &Path) -> Result<Table> {
 /// Makes a path absolute and resolves its `.` and `..` segments without
 /// asking the file system, so the result has no `\\?\` prefix on Windows.
 pub(crate) fn normalize(path: &Path) -> Result<PathBuf> {
-    let absolute =
-        std::path::absolute(path).with_context(|| format!("cannot resolve {}", path.display()))?;
+    let absolute = absolute(path).with_context(|| format!("cannot resolve {}", path.display()))?;
     Ok(lexical(&absolute))
 }
 
@@ -86,11 +85,14 @@ pub(crate) fn join(dir: &Path, rel: &str) -> PathBuf {
 /// not below `base`.
 pub(crate) fn relative(base: &Path, dir: &Path) -> Option<String> {
     let rest = dir.strip_prefix(base).ok()?;
-    let names: Vec<String> = rest
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    Some(names.join("/"))
+    let mut out = String::new();
+    for (i, component) in rest.components().enumerate() {
+        if i > 0 {
+            out.push('/');
+        }
+        out.push_str(&component.as_os_str().to_string_lossy());
+    }
+    Some(out)
 }
 
 /// Returns the crate directories below `dir` that a glob such as
@@ -114,6 +116,31 @@ pub(crate) fn crate_dirs(dir: &Path, pattern: &str) -> Vec<PathBuf> {
 /// or parsed is passed over, so an unrelated file above a crate never stops
 /// a run.
 pub(crate) fn find_workspace(dir: &Path) -> Result<Option<Workspace>> {
+    let Some((root, table)) = find_workspace_manifest(dir)? else {
+        return Ok(None);
+    };
+    let Some(workspace) = table.get("workspace").and_then(Value::as_table) else {
+        return Ok(None);
+    };
+    Ok(Some(Workspace {
+        members: strings(workspace.get("members")),
+        exclude: strings(workspace.get("exclude")),
+        package: table.contains_key("package"),
+        deps: workspace
+            .get("dependencies")
+            .and_then(Value::as_table)
+            .map(|deps| shared_deps(&root, deps))
+            .unwrap_or_default(),
+        root,
+    }))
+}
+
+/// Reads the workspace manifest table that holds `dir`, if any.
+pub(crate) fn workspace_manifest(dir: &Path) -> Result<Option<Table>> {
+    Ok(find_workspace_manifest(dir)?.map(|(_, table)| table))
+}
+
+fn find_workspace_manifest(dir: &Path) -> Result<Option<(PathBuf, Table)>> {
     let start = normalize(dir)?;
     for root in start.ancestors() {
         let path = root.join("Cargo.toml");
@@ -123,20 +150,9 @@ pub(crate) fn find_workspace(dir: &Path) -> Result<Option<Workspace>> {
         let Ok(table) = read(&path) else {
             continue;
         };
-        let Some(workspace) = table.get("workspace").and_then(Value::as_table) else {
-            continue;
-        };
-        return Ok(Some(Workspace {
-            root: root.to_path_buf(),
-            members: strings(workspace.get("members")),
-            exclude: strings(workspace.get("exclude")),
-            package: table.contains_key("package"),
-            deps: workspace
-                .get("dependencies")
-                .and_then(Value::as_table)
-                .map(|deps| shared_deps(root, deps))
-                .unwrap_or_default(),
-        }));
+        if table.get("workspace").and_then(Value::as_table).is_some() {
+            return Ok(Some((root.to_path_buf(), table)));
+        }
     }
     Ok(None)
 }
@@ -252,38 +268,38 @@ pub(crate) fn deps_in(
     workspace: Option<&Workspace>,
     kinds: &[DepKind],
 ) -> Vec<Dep> {
-    let spellings: Vec<&str> = (DEP_TABLES.iter())
-        .filter(|(_, kind)| kinds.contains(kind))
-        .map(|&(name, _)| name)
-        .collect();
     let mut holders = vec![table];
     if let Some(targets) = table.get("target").and_then(Value::as_table) {
         holders.extend(targets.values().filter_map(Value::as_table));
     }
-    let tables: Vec<&Table> = holders
-        .into_iter()
-        .flat_map(|holder| {
-            (spellings.iter()).filter_map(move |name| holder.get(*name).and_then(Value::as_table))
-        })
-        .collect();
     let mut deps = BTreeSet::new();
-    for (key, value) in tables.into_iter().flatten() {
-        let Some(entry) = value.as_table() else {
-            continue;
-        };
-        let found = if entry.get("workspace").and_then(Value::as_bool) == Some(true) {
-            workspace
-                .and_then(|w| w.deps.iter().find(|d| d.key == *key))
-                .cloned()
-        } else {
-            entry.get("path").and_then(Value::as_str).map(|path| Dep {
-                key: key.clone(),
-                renamed: entry.contains_key("package"),
-                dir: join(dir, path),
-            })
-        };
-        if let Some(dep) = found {
-            deps.insert(dep);
+    for holder in holders {
+        for &(name, kind) in &DEP_TABLES {
+            if !kinds.contains(&kind) {
+                continue;
+            }
+            let Some(entries) = holder.get(name).and_then(Value::as_table) else {
+                continue;
+            };
+            for (key, value) in entries {
+                let Some(entry) = value.as_table() else {
+                    continue;
+                };
+                let found = if entry.get("workspace").and_then(Value::as_bool) == Some(true) {
+                    workspace
+                        .and_then(|w| w.deps.iter().find(|d| d.key == *key))
+                        .cloned()
+                } else {
+                    entry.get("path").and_then(Value::as_str).map(|path| Dep {
+                        key: key.clone(),
+                        renamed: entry.contains_key("package"),
+                        dir: join(dir, path),
+                    })
+                };
+                if let Some(dep) = found {
+                    deps.insert(dep);
+                }
+            }
         }
     }
     deps.into_iter().collect()
