@@ -1,4 +1,4 @@
-//! Command-line entry point: writes a markdown and an HTML outline per target.
+//! Writes one Markdown outline per target and one shared HTML report.
 
 mod access;
 #[cfg(test)]
@@ -59,11 +59,9 @@ const VERSION: &str = match option_env!("VIBELIGHT_NIGHTLY") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-/// Writes an outline of each Rust crate's declarations and comments: a
-/// markdown file with everything a model analyzing the code can use, and a
-/// linked HTML page for browsing it. Run it with no arguments in a
-/// repository: the first run writes a `vibelight.toml` that chooses the
-/// crates, and every run reads it.
+/// Writes one Markdown outline per Rust target and one HTML report for
+/// browsing their declarations and comments. Run without arguments in a
+/// Rust repository to create `vibelight.toml` or use the existing config.
 #[derive(Debug, Parser)]
 #[command(version = VERSION, about)]
 struct Args {

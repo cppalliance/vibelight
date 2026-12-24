@@ -15,7 +15,7 @@ mod wire;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Display};
 
 use anyhow::{Result, bail};
 use serde_json::Value;
@@ -58,7 +58,7 @@ pub(crate) struct Loc {
     pub(crate) line: u32,
 }
 
-impl fmt::Display for Loc {
+impl Display for Loc {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(stem) = &self.stem {
             write!(f, "{stem}:")?;

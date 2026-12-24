@@ -89,6 +89,39 @@ fn a_run_removes_the_outlines_no_crate_writes_and_keeps_every_other_file() {
 }
 
 #[test]
+fn cleanup_requires_the_right_format_and_location() {
+    let (_tmp, repo) = garden(MEMBERS);
+    let out = repo.join("out");
+    fs::create_dir_all(out.join("md")).unwrap();
+    fs::create_dir(out.join("html")).unwrap();
+    let index = "# Outlines\n\nEach markdown outline of the run: saved for reference\n";
+    let kept = [
+        ("md/README.md", "// vibelight: my notes\n"),
+        ("md/saved.md", index),
+        ("saved.md", index),
+        ("md/example.md", PAGE),
+        ("example.html", RECORDS),
+        ("html/example.js", PAGE),
+        ("html/example.html", "vibelightPage(\n"),
+    ];
+    for (path, text) in kept {
+        fs::write(out.join(path), text).unwrap();
+    }
+    for _ in 0..2 {
+        let result = vibelight_in(&repo, &["-o", "out"]);
+        assert!(result.status.success(), "{result:?}");
+        for (path, text) in kept {
+            assert_eq!(
+                fs::read_to_string(out.join(path)).as_deref().ok(),
+                Some(text),
+                "{path}"
+            );
+        }
+        assert_eq!(lines(&result.stderr), [NOTE]);
+    }
+}
+
+#[test]
 fn a_run_removes_what_an_earlier_release_left_where_it_wrote() {
     let (_tmp, repo) = garden(MEMBERS);
     assert!(vibelight_in(&repo, &[]).status.success());

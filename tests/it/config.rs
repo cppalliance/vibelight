@@ -272,6 +272,33 @@ fn a_single_file_ignores_the_follow_and_exclude_globs_of_the_config() {
 }
 
 #[test]
+fn a_listed_file_is_standalone_even_beside_a_manifest() {
+    let (_tmp, repo) = garden("crates = ['crates/alpha/tool.rs']\nfollow = ['**']\n");
+    let file = "crates/alpha/tool.rs";
+    fs::write(repo.join(file), "pub fn standalone() {}").unwrap();
+    let listed = vibelight_in(&repo, &["-o", "out"]);
+    assert!(listed.status.success(), "{listed:?}");
+    let before = read_run(&repo.join("out"));
+    assert_eq!(names(&before), ["tool.html", "tool.md"]);
+    let named = vibelight_in(&repo, &[file, "-o", "out"]);
+    assert!(named.status.success(), "{named:?}");
+    assert_eq!(before, read_run(&repo.join("out")));
+    assert!(named.stderr.is_empty(), "{named:?}");
+    fs::write(repo.join("crates/alpha/other.rs"), "").unwrap();
+    for extra in ["crates/alpha/other.rs", "crates/beta", "crates/*"] {
+        fs::write(
+            repo.join("vibelight.toml"),
+            format!("crates = ['{file}', '{extra}']\n"),
+        )
+        .unwrap();
+        let mixed = vibelight_in(&repo, &["-o", "mixed"]);
+        assert_eq!(mixed.status.code(), Some(1), "{mixed:?}");
+        assert!(String::from_utf8_lossy(&mixed.stderr).contains("is a single file"));
+        assert!(!repo.join("mixed").exists());
+    }
+}
+
+#[test]
 fn with_no_crate_named_anywhere_the_run_is_a_usage_error() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let result = vibelight_in(tmp.path(), &[]);

@@ -10,6 +10,19 @@ use std::str;
 use serde_json::Value;
 use tempfile::TempDir;
 
+/// Give each test its own output directory, including on repeated calls.
+pub(crate) fn scratch(test: &str) -> TempDir {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    tempfile::Builder::new()
+        .prefix(&format!("vibelight-{test}-{}-{id}", std::process::id()))
+        .rand_bytes(0)
+        .tempdir()
+        .expect("a temporary folder can be made")
+}
+
 /// The folder holding every fixture.
 pub(crate) fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

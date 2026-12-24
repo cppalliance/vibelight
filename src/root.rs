@@ -115,7 +115,7 @@ fn single_file(path: &Path) -> Result<Input> {
     Ok(Input {
         dir,
         targets: vec![Target {
-            stem: stem.to_owned(),
+            stem: output_stem(stem, TargetKind::SingleFile),
             title: stem.to_owned(),
             crate_name: stem.replace('-', "_"),
             root: name.to_owned(),
@@ -202,6 +202,20 @@ fn without_manifest(dir: &Path) -> Result<Vec<Target>> {
     Ok(assemble(lib, bins))
 }
 
+/// Reserve `index` for the Markdown index and the HTML workspace page,
+/// including on filesystems where case alone cannot distinguish names.
+fn output_stem(name: &str, kind: TargetKind) -> String {
+    if !name.eq_ignore_ascii_case("index") {
+        return name.to_owned();
+    }
+    let suffix = match kind {
+        TargetKind::Lib => "lib",
+        TargetKind::Bin => "bin",
+        TargetKind::SingleFile => "file",
+    };
+    format!("{name}.{suffix}")
+}
+
 /// Turns a library and binaries into targets, giving a binary that shares
 /// the library's name a `.bin` stem.
 fn assemble(lib: Option<(String, String)>, bins: BTreeMap<String, String>) -> Vec<Target> {
@@ -209,7 +223,7 @@ fn assemble(lib: Option<(String, String)>, bins: BTreeMap<String, String>) -> Ve
     let has_lib = lib.is_some();
     if let Some((name, root)) = lib {
         targets.push(Target {
-            stem: name.clone(),
+            stem: output_stem(&name, TargetKind::Lib),
             title: name.clone(),
             crate_name: name,
             root,
@@ -217,10 +231,10 @@ fn assemble(lib: Option<(String, String)>, bins: BTreeMap<String, String>) -> Ve
         });
     }
     for (name, root) in bins {
-        let stem = if has_lib && targets[0].stem == name {
+        let stem = if has_lib && targets[0].title == name {
             format!("{name}.bin")
         } else {
-            name.clone()
+            output_stem(&name, TargetKind::Bin)
         };
         targets.push(Target {
             stem,

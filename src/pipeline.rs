@@ -408,15 +408,23 @@ pub(crate) fn targets(chosen: &Chosen) -> Result<Vec<(usize, &Target)>> {
         .flat_map(|(p, package)| package.input.targets.iter().map(move |t| (p, t)))
         .collect();
     targets.sort_by(|a, b| a.1.stem.cmp(&b.1.stem).then(a.0.cmp(&b.0)));
-    for pair in targets.windows(2) {
-        let ((first, target), (second, other)) = (pair[0], pair[1]);
-        if target.stem == other.stem {
+    let mut outputs = BTreeMap::new();
+    for &(second, target) in &targets {
+        let file = format!("{}.md", target.stem);
+        let key = crate::folders::output_key(Path::new(&file));
+        if let Some((first, previous)) = outputs.insert(key, (second, file.clone())) {
             let name = |p: usize| inputs::shown(&chosen.base, &chosen.packages[p].dir);
+            if previous != file {
+                bail!(
+                    "{} and {} have conflicting output names md/{previous} and md/{file}",
+                    name(first),
+                    name(second)
+                );
+            }
             bail!(
-                "{} and {} would both write {stem}.md and {stem}.html",
+                "{} and {} would both write md/{file} and use the same page in index.html",
                 name(first),
-                name(second),
-                stem = target.stem
+                name(second)
             );
         }
     }

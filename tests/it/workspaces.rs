@@ -83,6 +83,33 @@ fn naming_the_crates_in_reverse_gives_the_same_files() {
 }
 
 #[test]
+fn the_first_named_crate_sets_the_base_outside_a_workspace() {
+    let tmp = support::scratch("follow-base");
+    let repo = tmp.path();
+    fs::write(repo.join("vibelight.toml"), "follow = ['**']\n").unwrap();
+    let files = &[("src/lib.rs", "pub fn f() {}")];
+    write_crate(
+        &repo.join("a"),
+        "a",
+        "[dependencies]\nchild = { path = 'child' }\n",
+        files,
+    );
+    write_crate(&repo.join("a/child"), "child", "", files);
+    write_crate(&repo.join("b"), "b", "", files);
+    for (first, second) in [("a", "b"), ("b", "a")] {
+        let result = vibelight_in(repo, &[first, second, "-o", "out"]);
+        assert!(result.status.success(), "{result:?}");
+        let md = markdown(&repo.join("out"));
+        let index = fs::read_to_string(md.join("index.md")).unwrap();
+        assert!(
+            index.contains(&format!("]({first}.md): `.`, selected")),
+            "{index}"
+        );
+        assert_eq!(md.join("child.md").exists(), first == "a", "{index}");
+    }
+}
+
+#[test]
 fn follow_globs_pull_in_only_the_matching_path_dependencies() {
     let (_tmp, repo) = workspace_copy("garden", "follow = [\"crates/b*\"]\n");
     let result = vibelight_in(&repo, &["crates/alpha", "-o", "out"]);
@@ -361,15 +388,48 @@ fn a_facade_prints_an_unused_item_dim_in_its_list_by_module_and_in_no_other() {
 }
 
 #[test]
+#[cfg(any(windows, target_os = "macos"))]
+fn a_case_only_rename_keeps_the_current_outline_and_simultaneous_names_conflict() {
+    let tmp = support::scratch("case-rename");
+    let repo = tmp.path();
+    for (dir, name) in [("one", "Cat"), ("two", "cat")] {
+        write_crate(
+            &repo.join(dir),
+            name,
+            "",
+            &[("src/lib.rs", "pub fn f() {}")],
+        );
+        let result = vibelight_in(repo, &[dir, "-o", "out"]);
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            markdown(&repo.join("out"))
+                .join(format!("{name}.md"))
+                .is_file()
+        );
+    }
+    let clash = vibelight_in(repo, &["one", "two", "-o", "both"]);
+    assert_eq!(clash.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&clash.stderr);
+    assert!(
+        message.contains("md/Cat.md") && message.contains("md/cat.md"),
+        "{message}"
+    );
+    assert!(!repo.join("both").exists());
+}
+
+#[test]
 fn two_crates_that_would_write_one_file_name_are_an_error() {
     let (_tmp, repo) = workspace_copy("clash", MEMBERS);
     let result = vibelight_in(&repo, &["-o", "out"]);
     assert_eq!(result.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(
-        stderr.contains("one and two would both write same.md and same.html"),
+        stderr.contains(
+            "one and two would both write md/same.md and use the same page in index.html"
+        ),
         "{stderr}"
     );
+    assert!(!repo.join("out").exists());
 }
 
 #[test]

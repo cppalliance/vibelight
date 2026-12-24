@@ -5,7 +5,7 @@ use std::fs;
 
 use crate::support::{
     copy_dir, fixture_names, fixtures, input_of, lines, markdown, names, outputs, page, read_pages,
-    read_run, run, rust_files, vibelight_in, write_crate,
+    read_run, run, rust_files, scratch, vibelight_default, vibelight_in, write_crate,
 };
 
 #[test]
@@ -96,6 +96,51 @@ fn stdout_lists_the_written_paths_sorted() {
         ],
         "the HTML file is in the folder, and the markdown in its `md` folder"
     );
+}
+
+#[test]
+fn index_targets_keep_their_own_outlines_and_pages() {
+    let tmp = scratch("index-targets");
+    let dir = tmp.path();
+    write_crate(
+        dir,
+        "index",
+        "",
+        &[
+            ("src/lib.rs", "pub fn exported() {}"),
+            ("src/main.rs", "fn main() {}"),
+        ],
+    );
+    fs::write(dir.join("Index.rs"), "pub fn standalone() {}").unwrap();
+    for (input, stem, symbol, format) in [
+        (".", "index.lib", "exported", "markdown"),
+        (".", "index.bin", "main", "jsonl"),
+        ("Index.rs", "Index.file", "standalone", "markdown"),
+    ] {
+        let out = dir.join(stem);
+        let mut command = vibelight_default();
+        command
+            .arg(dir.join(input))
+            .args(["--markdown-format", format, "-o"])
+            .arg(&out);
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let before = read_pages(&out);
+        let again = command.output().unwrap();
+        assert!(again.status.success(), "{again:?}");
+        assert_eq!(result.stdout, again.stdout);
+        assert_eq!(before, read_pages(&out));
+        let md = markdown(&out);
+        let index = fs::read_to_string(md.join("index.md")).unwrap();
+        assert!(index.contains(&format!("]({stem}.md)")), "{index}");
+        assert!(
+            fs::read_to_string(md.join(format!("{stem}.md")))
+                .unwrap()
+                .contains(symbol)
+        );
+        assert!(page(&out, "index").contains(&format!("href=\"{stem}.html\"")));
+        assert!(page(&out, stem).contains(symbol));
+    }
 }
 
 #[test]

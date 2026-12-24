@@ -82,7 +82,7 @@ pub(crate) fn write(files: &[(PathBuf, String)], plan: &Plan) -> Result<Written>
             fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
         }
     }
-    let kept: BTreeSet<&Path> = files.iter().map(|(path, _)| path.as_path()).collect();
+    let kept = files.iter().map(|(path, _)| output_key(path)).collect();
     written.removed = stale(&markdown, "md", &kept);
     written.removed.extend(stale(base, "html", &kept));
     written.removed.sort();
@@ -112,11 +112,23 @@ fn changed(path: &Path, text: &str) -> bool {
     stamp::mask(&String::from_utf8_lossy(&bytes).replace("\r\n", "\n")) != stamp::mask(text)
 }
 
+/// Compare output names the same way during planning and cleanup. On a
+/// case-insensitive volume a write to `cat.md` can leave the name `Cat.md`
+/// in the directory listing from the previous run.
+pub(crate) fn output_key(path: &Path) -> PathBuf {
+    if cfg!(any(windows, target_os = "macos")) {
+        if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+            return path.with_file_name(name.to_lowercase());
+        }
+    }
+    path.to_owned()
+}
+
 /// Returns the outlines with extension `ext` directly in `dir` that `kept`
 /// does not hold, sorted. A file counts only when it starts the way every
 /// outline of that format does, so other files that share the folder never
 /// count.
-fn stale(dir: &Path, ext: &str, kept: &BTreeSet<&Path>) -> Vec<PathBuf> {
+fn stale(dir: &Path, ext: &str, kept: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -124,7 +136,7 @@ fn stale(dir: &Path, ext: &str, kept: &BTreeSet<&Path>) -> Vec<PathBuf> {
         .map(|entry| entry.path())
         .filter(|path| {
             path.extension().is_some_and(|e| e == ext)
-                && !kept.contains(path.as_path())
+                && !kept.contains(&output_key(path))
                 && is_outline(path)
         })
         .collect();
@@ -153,14 +165,23 @@ fn is_outline(path: &Path) -> bool {
         line.truncate(line.trim_end().len());
     }
     let stamped = stamp::is_line(&head[0]);
-    (stamped
-        && head[0].starts_with('*')
-        && (head[1] == crate::md::slop::MARKER || head[1].starts_with(HEADER)))
-        || (stamped && head[0].starts_with("<!--") && head[1] == "<!DOCTYPE html>")
-        || OLD_SCRIPTS.iter().any(|start| head[0].starts_with(start))
-        || is_anchor(&head[0])
-        || (stamped && head[1].is_empty() && is_anchor(&head[2]))
-        || (head[0] == index::HEADING && head[1].is_empty() && head[2].starts_with(index::OPENING))
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("html") => stamped && head[0].starts_with("<!--") && head[1] == "<!DOCTYPE html>",
+        Some("js") => OLD_SCRIPTS.iter().any(|start| head[0].starts_with(start)),
+        Some("md") => {
+            is_anchor(&head[0])
+                || (stamped
+                    && head[0].starts_with('*')
+                    && (head[1] == crate::md::slop::MARKER
+                        || head[1].starts_with(HEADER)
+                        || (head[1].is_empty() && is_anchor(&head[2]))))
+                || (path.file_name().is_some_and(|name| name == index::FILE)
+                    && head[0] == index::HEADING
+                    && head[1].is_empty()
+                    && head[2].starts_with(index::OPENING))
+        }
+        _ => false,
+    }
 }
 
 /// How the second line of a pre-prompt outline starts.
@@ -212,8 +233,7 @@ mod tests {
         fs::write(dir.join("other.html"), "<!DOCTYPE html>\n").unwrap();
         fs::create_dir(dir.join("html")).unwrap();
         fs::write(dir.join("html").join("deep.md"), outline).unwrap();
-        let kept_path = dir.join("kept.md");
-        let kept: BTreeSet<&Path> = [kept_path.as_path()].into();
+        let kept = [dir.join("kept.md")].into();
         assert_eq!(
             stale(dir, "md", &kept),
             [dir.join("new.md"), dir.join("old.md")]
@@ -308,8 +328,7 @@ mod tests {
             fs::write(&path, text).unwrap();
             assert_eq!(is_outline(&path), *outline, "{name}");
         }
-        let kept_path = dir.join("new.md");
-        let kept: BTreeSet<&Path> = [kept_path.as_path()].into();
+        let kept = [dir.join("new.md")].into();
         assert_eq!(
             stale(dir, "md", &kept),
             [

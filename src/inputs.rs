@@ -38,9 +38,9 @@ pub(crate) enum Selection {
     /// Crate paths from the command line, each of which must be a crate, or
     /// one `.rs` file. No exclude glob leaves one out.
     Named(Vec<PathBuf>),
-    /// The config's `crates`: paths, each of which must be a crate, and
-    /// crate folders that a glob found, which are skipped with a note when
-    /// they have nothing to outline.
+    /// The config's `crates` selects one standalone `.rs` file or a mix of
+    /// explicit crates and glob matches. A glob match with no targets is
+    /// skipped with a note.
     Listed {
         paths: Vec<PathBuf>,
         globbed: Vec<PathBuf>,
@@ -84,8 +84,10 @@ pub(crate) fn choose(
         Selection::Listed { paths, globbed } => (none, paths.as_slice(), globbed.as_slice(), None),
         Selection::Workspace(start) => (none, none, none, Some(start)),
     };
-    if let Some(file) = named.iter().find(|p| p.is_file() && !is_manifest(p)) {
-        if named.len() > 1 {
+    // A standalone file never inherits the surrounding package's manifest.
+    let explicit = if named.is_empty() { paths } else { named };
+    if let Some(file) = explicit.iter().find(|p| p.is_file() && !is_manifest(p)) {
+        if explicit.len() > 1 || !globbed.is_empty() {
             bail!(
                 "{} is a single file, which cannot be outlined together with other crates",
                 file.display()
