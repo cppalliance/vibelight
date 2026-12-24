@@ -165,7 +165,6 @@ pub(crate) fn scan(text: &str, range: Range<usize>) -> Vec<Comment> {
     let mut i = range.start;
     while i < end {
         let rest = &text[i..];
-        let c = bytes[i];
         if rest.starts_with("//") {
             let stop = rest.find('\n').map_or(text.len(), |n| i + n).min(end);
             let doc =
@@ -185,17 +184,23 @@ pub(crate) fn scan(text: &str, range: Range<usize>) -> Vec<Comment> {
                 doc,
             });
             i = stop;
-        } else if c == b'"' {
-            i = string_end(bytes, i + 1);
-        } else if c == b'\'' {
-            i = quote_end(text, i);
-        } else if c.is_ascii_alphabetic() || c == b'_' {
-            i = word_end(text, i);
         } else {
-            i += rest.chars().next().map_or(1, char::len_utf8);
+            i = token_end(text, i);
         }
     }
     found
+}
+
+/// Skip one word, literal or punctuation character outside a comment.
+/// `i` must be a character boundary before the end of the string.
+pub(crate) fn token_end(text: &str, i: usize) -> usize {
+    let bytes = text.as_bytes();
+    match bytes[i] {
+        b'"' => string_end(bytes, i + 1),
+        b'\'' => quote_end(text, i),
+        c if c.is_ascii_alphabetic() || c == b'_' => word_end(text, i),
+        _ => i + text[i..].chars().next().map_or(1, char::len_utf8),
+    }
 }
 
 /// Returns the offset just past a block comment that starts at `start`,

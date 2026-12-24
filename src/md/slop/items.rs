@@ -317,9 +317,18 @@ fn item_record(outline: &mut Outline<'_>, place: &Place<'_>, kind: &ItemKind) {
                 .opt_strs("cfgs", meta.cfgs.iter().map(String::as_str))
                 .flag("test_support", place.support())
                 .opt_str("comment", comment(&meta.notes, meta.trailing.as_deref()));
+            // An alias can carry its own migration or visibility contract.
+            // Schema 2 predates documentation and attributes on use records.
+            let text = if outline.format == crate::md::Format::Markdown {
+                obj.opt_strs("attrs", meta.attrs.iter().map(String::as_str))
+                    .opt_strs("lints", meta.lints.iter().map(String::as_str));
+                meta.raw_doc.as_deref()
+            } else {
+                None
+            };
             let doc = Doc {
                 path: &place.path,
-                text: None,
+                text,
             };
             let rank = Rank::Reexport(format!("{rust} {}", meta.cfgs.join(" ")));
             let public = meta.vis == "pub" && exposed(outline, ItemRef::Module(place.module));

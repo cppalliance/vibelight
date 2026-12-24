@@ -206,3 +206,30 @@ fn only_rustdoc_brackets_outside_code_spans_are_markup() {
         "{text}"
     );
 }
+
+#[test]
+fn setext_underlines_and_quoted_wire_keys_stay_literal() {
+    for underline in ["---", "==="] {
+        let source = format!("/// Other declarations\n/// {underline}\npub struct Item;\n");
+        let text = review(&[("src/lib.rs", &source)]);
+        assert!(text.contains(&format!("/// {underline}")));
+    }
+    let mut source = String::from("pub struct Record {\n");
+    for n in 0..50 {
+        use std::fmt::Write as _;
+        writeln!(
+            source,
+            r#"#[serde(rename = "first name, last name {n}")] pub value{n}: u32,"#
+        )
+        .unwrap();
+    }
+    source.push('}');
+    let text = review(&[("src/lib.rs", &source)]);
+    assert!(text.lines().all(|line| line.chars().count() <= LINE_CAP));
+    for n in 0..50 {
+        assert!(
+            text.contains(&format!("\"first name, last name {n}\"")),
+            "{text}"
+        );
+    }
+}

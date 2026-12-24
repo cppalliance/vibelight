@@ -110,6 +110,30 @@ pub(super) fn code(text: &str) -> String {
     format!("{fence}{pad}{text}{pad}{fence}")
 }
 
+/// Prefer a field or parameter boundary. The scanner skips literals, so a
+/// comma or space in a wire key cannot become a line break in the outline.
+fn rust_break(line: &str, end: usize) -> Option<usize> {
+    let mut i = 0;
+    let mut last = None;
+    let mut space = None;
+    let wide = line.chars().count() > LINE_CAP;
+    while i < line.len() {
+        if i >= end && (!wide || last.is_some() || space.is_some()) {
+            break;
+        }
+        let rest = &line[i..];
+        if rest.starts_with(", ") {
+            last = Some(i + 1);
+        } else if rest.starts_with(" -> ") || rest.starts_with("  // ") {
+            last = Some(i);
+        } else if wide && i > 0 && rest.starts_with(' ') {
+            space = Some(i);
+        }
+        i = crate::source::token_end(line, i);
+    }
+    last.or(space)
+}
+
 /// Keep ordinary Rust signatures on one line. Give long evidence lists
 /// hanging indents so a reader can follow them without horizontal scrolling.
 /// Split an indivisible word only if it would overflow a tool's line limit.
@@ -131,20 +155,10 @@ fn literal(out: &mut String, mut line: &str, rust: bool) {
     };
     while let Some((end, _)) = line.char_indices().nth(width) {
         let head = &line[..end];
-        let cut = if rust && line.chars().count() <= LINE_CAP {
-            // Only fold at a field/parameter boundary or before a return
-            // type or a generated comment. Keep quoted values intact.
-            if line.contains('"') || line.trim_start().starts_with("//") {
-                break;
-            }
-            [
-                head.rfind(", ").map(|i| i + 1),
-                head.rfind(" -> "),
-                head.rfind("  // "),
-            ]
-            .into_iter()
-            .flatten()
-            .max()
+        let cut = if rust && !line.trim_start().starts_with("//") {
+            rust_break(line, end)
+        } else if rust && line.chars().count() <= LINE_CAP {
+            break;
         } else {
             head.rfind(' ')
                 .filter(|&i| i > 0)
@@ -207,6 +221,12 @@ pub(super) fn paragraph(text: &str) -> Option<String> {
     }
     let mut out = String::new();
     for raw in text.lines() {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && (trimmed.bytes().all(|b| b == b'-') || trimmed.bytes().all(|b| b == b'='))
+        {
+            return None;
+        }
         if raw.chars().count() > 400 || raw.starts_with("    ") {
             return None;
         }

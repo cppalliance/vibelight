@@ -138,6 +138,25 @@ fn both_formats_cover_every_fixture_and_produce_the_same_html() {
                 "wide line in {name}"
             );
             check_ranges(&text);
+            match name.as_str() {
+                "reexports" => {
+                    assert!(text.contains("pub use inner::Thing as OldThing"));
+                    assert!(text.contains("> The thing under its old name."));
+                }
+                "attributes" => {
+                    let row = text
+                        .split_once("pub use Record as Row")
+                        .expect("Row re-export")
+                        .0;
+                    assert!(
+                        row.lines()
+                            .rev()
+                            .nth(1)
+                            .is_some_and(|l| l.contains("#[doc(hidden)]"))
+                    );
+                }
+                _ => {}
+            }
             targets += 1;
         }
         assert!(targets > 0, "no target for {name}");
