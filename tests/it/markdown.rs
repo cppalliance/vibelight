@@ -4,7 +4,7 @@
 use std::fs;
 
 use crate::config::{MEMBERS, garden};
-use crate::support::{lines, vibelight_default};
+use crate::support::{fixture_names, fixtures, input_of, lines, run, vibelight_default};
 
 fn check_ranges(text: &str) {
     let lines: Vec<_> = text.lines().collect();
@@ -47,6 +47,8 @@ fn default_run_starts_with_the_review_then_the_contract_and_verification() {
         let (paths, rest) = api.split_once("## Public API\n").unwrap();
         let (declarations, _) = rest.split_once("## Implementation and uses\n").unwrap();
         if name == "alpha" {
+            let (_, body) = text.split_once(prompt).unwrap();
+            assert_eq!(body.trim_start(), include_str!("markdown-expected.md"));
             assert!(paths.contains("`Meter`"));
             assert!(declarations.contains("> A meter that reads a gauge of beta."));
             assert!(declarations.contains("pub struct Meter"));
@@ -81,5 +83,63 @@ fn format_is_documented_and_invalid_values_are_usage_errors() {
     ] {
         let result = vibelight_default().args(args).output().unwrap();
         assert_eq!(result.status.code(), Some(2));
+    }
+}
+
+#[test]
+fn both_formats_cover_every_fixture_and_produce_the_same_html() {
+    let mut names = fixture_names();
+    names.push("links".to_owned());
+    for (i, name) in names.iter().enumerate() {
+        let input = input_of(&fixtures().join(name));
+        let prefix = format!(
+            "both_formats_cover_every_fixture-{}-{i}-",
+            std::process::id()
+        );
+        let tmp = tempfile::Builder::new().prefix(&prefix).tempdir().unwrap();
+        let out = tmp.path();
+        let records = run(&input, out);
+        assert!(
+            records.status.success(),
+            "{name}: {:?}",
+            lines(&records.stderr)
+        );
+        let html = fs::read(out.join("index.html")).unwrap();
+        let default = vibelight_default()
+            .arg(&input)
+            .arg("-o")
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(
+            default.status.success(),
+            "{name}: {:?}",
+            lines(&default.stderr)
+        );
+        assert_eq!(default.stdout, records.stdout, "target list for {name}");
+        assert!(
+            html == fs::read(out.join("index.html")).unwrap(),
+            "HTML changed for {name}"
+        );
+        let mut targets = 0;
+        for file in fs::read_dir(out.join("md")).unwrap() {
+            let path = file.unwrap().path();
+            if path.file_name().unwrap() == "index.md" {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(
+                text.contains("<!-- vibelight-markdown version=\"1\" glossary=\"2\" -->"),
+                "{}",
+                path.display()
+            );
+            assert!(
+                text.lines().all(|l| l.chars().count() <= 900),
+                "wide line in {name}"
+            );
+            check_ranges(&text);
+            targets += 1;
+        }
+        assert!(targets > 0, "no target for {name}");
     }
 }

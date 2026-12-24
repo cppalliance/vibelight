@@ -18,6 +18,8 @@ Read public names, signatures and comments. Follow re-exports. Choose two consum
 
 Check each candidate against private declarations, body facts, callers, tests and finally automated leads. Try to justify the existing design. Inspect source when available. Missing uses cannot rule out external callers.
 
+Count new decisions and public names, too. Before adding an operation, cite a caller that needs it or a promise the current API cannot meet. If it would only shorten a plausible sequence, check for actual callers first and keep the proposal conditional.
+
 Rank independent edits by their effect on callers. Cite each symbol and location, explain the problem, give the precise edit and migration cost, then a test with its expected result. Group symptoms with a shared cause. For conditional changes, name the missing check and the exact edit if it passes. Prioritize contract problems over speculative optimizations. If nothing earns a change, say so.
 
 ## Reading the evidence

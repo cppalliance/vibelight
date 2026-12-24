@@ -20,10 +20,11 @@ Use John Ousterhout’s idea of **deep modules** from *A Philosophy of Software 
 
 ## Markdown for the model
 
-- Preserve the broader analysis, including private declarations, comments, cross-crate uses, and body facts. Never apply the HTML visibility filter to the shared model. Keep signatures and shapes readable as one line of Rust without bodies.
-- Treat leads as evidence to verify. An item with no observed uses may still have callers. Keep lead IDs and the glossary in `tools/vibelight.md` synchronized.
-- Each target’s Markdown starts with a timestamp, an outline marker and the standalone review prompt embedded from [src/md/review.md](src/md/review.md). Keep its recommendations actionable and test prompt changes against [the review exercise](research/dispatch-review.md).
-- The fenced `jsonl` block contains one record per line. Module ranges count physical lines including the prompt. For record changes, update the writer in `src/md/slop.rs` or its submodules, the schema checks in `src/md/slop/check.rs`, and the goldens together. Record goldens omit the shared prompt and fences, rebase ranges, omit links and the header’s `root`, and use zero for source lines.
+- Let a reader rehearse the public API before seeing possible problems. Show public names, definition paths, signatures and documentation together. A change should prevent a specific mistake or repeated decision and include a migration and a test.
+- Keep private declarations, comments, cross-crate uses and body facts available for verification. Never apply the HTML visibility filter to the shared model. Preserve the Rust declaration without bodies. Fold long signatures at natural boundaries for display. Keep source text separate from review instructions and prevent embedded Markdown from creating navigation or active links.
+- Each target starts with a timestamp, the outline marker and the standalone review prompt embedded from [src/md/review.md](src/md/review.md). Try changes against both [Dispatch](research/dispatch-review.md) and [Parcel](research/parcel-review.md). A lead needs verification. Missing uses cannot rule out external callers. Keep IDs and the glossary in `tools/vibelight.md` synchronized.
+- Markdown is the default. Its module table counts one-based inclusive physical lines in the complete file. Keep the public, internal and evidence ranges accurate, even when the prompt changes. Pin the rendered layout in `tests/it/markdown-expected.md`.
+- `--markdown-format jsonl` preserves the fenced schema 2 records. For record changes update the writer, `src/md/slop/check.rs` and the record goldens together. Those goldens omit the prompt and fences, rebase ranges, omit links and the header’s `root`, and use zero for source lines.
 
 ## Protect the output contracts
 

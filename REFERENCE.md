@@ -27,7 +27,7 @@ vibelight is also on crates.io, so `cargo install vibelight` builds and installs
 ## Run
 
 ```
-vibelight [<crate-dir-or-file.rs>...] [-o <dir>]
+vibelight [<crate-dir-or-file.rs>...] [-o <dir>] [--markdown-format markdown|jsonl]
 ```
 
 Installing with Cargo puts `cargo-vibelight` beside `vibelight`. Both accept the same arguments. For example, to review a neighboring crate in a separate output folder, run
@@ -40,7 +40,8 @@ Both binary names come from one `cargo install vibelight`, because they are two 
 
 - With no arguments, vibelight reads the `vibelight.toml` in the current directory or the first parent that holds one, the way Cargo finds its files, and outlines the crates it chooses. When there is none, it writes one first (see [The first run](#the-first-run)).
 - `<crate-dir-or-file.rs>` is a crate directory, with or without a `Cargo.toml`, the `Cargo.toml` itself, or a single `.rs` file, in place of the crates the config chooses. Several crates can be named at once. A crate named here is always outlined, even when the config's `exclude` matches it, and the config's `follow` and `exclude` still apply to the crates the run follows into. A single `.rs` file cannot be mixed with crates, and the config's globs pass it by.
-- `-o` (or `--out`) is the folder to write into, in place of the config's. The HTML file goes in it, and the markdown files and their index in its `md` folder. It is created if missing.
+- `-o` or `--out` sets the output folder. VibeLight writes `index.html` there and puts the target outlines and their index in its `md` subfolder.
+- `--markdown-format markdown` selects the default [readable review](#markdown-review). Use `--markdown-format jsonl` for [schema 2 records](#json-lines-records). This flag changes only the target Markdown files and the sizes listed in their index. Use separate output folders to keep both formats.
 
 A file whose content is the same as the one on disk is left alone; any other file of the same name is overwritten. vibelight prints the path of every file of the run on stdout, sorted, whether it wrote the file or the file was already current. For example, `vibelight ../my-crate -o outline` on a library crate named `my-crate` writes the one HTML file `outline/index.html`, which holds the overview, the crate's page, the search index, and the app, and the markdown files `outline/md/my_crate.md` and `outline/md/index.md`.
 
@@ -209,11 +210,23 @@ Every other crate's page opens with the stamp, the target's name, and its crate 
 
 A section shows up only when it has something in it. Only the HTML file links type names.
 
-### Markdown records
+### Markdown review
 
 The per-target files in `md/` are standalone review prompts. Each starts with the update stamp and the `<!-- vibelight-outline -->` marker. VibeLight embeds [the review instructions](src/md/review.md) at compile time. A model can review one file without the workspace prompt. Give it source access to verify claims about behavior and callers. The workspace index remains a directory of targets.
 
-The evidence follows the instructions in a fenced `jsonl` block. A script should read from the line after the opening three-backtick fence marked `jsonl` through the line before the closing fence. Older consumers that skip only the timestamp need to change. The JSON records retain schema 2 and the following order.
+Read the module table as a map of the file. Each populated cell gives the first and last physical lines of one module’s section, including its heading. Count from the timestamp as line one. The numbers at the left of Rust declarations are **source** lines. Resolve paths relative to the source root shown above the table, which is itself relative to the outline.
+
+1. **Public paths** gives the names a caller can use. An arrow leads to the definition, which may live in a private module. A linked definition opens another target’s Markdown file. Its source location belongs to that target. When available, the original documentation’s opening paragraph follows. A definition path may be private even when the import on the left is public.
+2. **Public API** groups declarations by defining module, source file and owner. Documentation follows the declaration. A short field or variant comment sits beside its name. Shapes include nonpublic fields so a reader can see construction restrictions. The access column describes the module itself. A private module can have a populated API column through re-exports. Binaries and standalone files have a **Visible declarations** section because they lack a library export map.
+3. **Other declarations** keeps internal types, functions and their comments. **Implementation and uses** gives the available evidence for both public and internal items. A size such as `3/40` means three statements and forty tokens. The following operations are observations from the body. The body itself stays out of the report. A list of direct callers covers resolved calls by path. Method syntax, indirect calls and callers outside the run may be missing.
+4. **Module dependencies**, **External references**, **Path spellings** and **Wire keys** appear when applicable. Dependency counts refer to distinct items. A spelling lists its observed uses and locations.
+5. **Automated leads** groups hypotheses by detector and evidence mode. Check each one against the contract, the source and the limits printed with it. The [companion prompt](tools/vibelight.md) contains the detector glossary.
+
+The marker `<!-- vibelight-markdown version="1" glossary="2" -->` identifies the layout and lead glossary. Rustdoc headings become labels within quotations. Examples and complex markup can remain literal comments to keep source text separate from the report’s own Markdown.
+
+### JSON Lines records
+
+For record consumers, run `cargo vibelight --markdown-format jsonl -o .vibelight-records`. Read the lines between the opening `jsonl` fence and its closing fence. The review prompt and a short reading guide precede that block. Skipping only the timestamp is insufficient. The JSON records retain schema 2 and the following order.
 
 - **Header:** a `vibelight-outline` record with the schema version, the crate's name, the kind of target (`lib`, `bin`, or `single-file`), `dir`, the crate's folder below the base of the run (left out for the base itself), `root`, the crate's folder from the markdown folder, and `quieted`, how many leads the config's `quiet` entries dropped from the file, when there are any.
 - **Modules:** a `modules` record that is the module tree: each module's `path`, its written `vis` (left out for the root and for no keyword), its `eff` when the modules around it let it reach less than written, and its range of lines in the file, so a reader can open one module at a time.
@@ -236,7 +249,7 @@ A facade's page gives each item of its API a heading with the id `api.<module pa
 
 A re-export line (`using ...`) links to a function, constant, or static of this crate, or of another crate of the run, through renames and chains of `pub use` items. A backticked name or an intra-doc link in a comment links the same way, when the name is in scope through a `use`, a glob, a path, or an item of the same module. When a type and a function have the same name, the link goes to the type. A function name is never found just because it is the only one of that name in the crate, which is how types are found, so a comment that names a function of another module needs a path or a `use`.
 
-### The markdown notation
+### JSON Lines notation
 
 Inside the evidence block each line is one compact JSON object. Module ranges use one-based inclusive line numbers in the complete Markdown file, including the stamp, marker, prompt and opening fence. `k` names the kind of record, and `path` names its owner, an item path below the crate root, such as `contract::args::ArgDecl`, with `crate` for the root itself. The header's `schema` is 2. A reach is spelled from the node's own module: `pub` for anywhere, `pub(crate)` for the crate, `pub(self)` for the module itself, `pub(super)` for its parent, and `pub(in crate::a::b)` for another module around it.
 

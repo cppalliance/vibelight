@@ -60,13 +60,13 @@ Press `/` to search. The report follows your system theme unless you choose **Li
 
 ## Give the model a different job
 
-Give an agent a single **`.vibelight/md/<target>.md`** file and ask it to carry out the review. Each file opens with a [short prompt](src/md/review.md) and includes the evidence for that target. The agent starts as a caller, checks the promises in the comments against the API, and proposes specific changes in priority order. Each proposal should explain what gets easier, who must migrate and how to test the result.
+Give an agent one **`.vibelight/md/<target>.md`** file and ask it to carry out the review. The [opening prompt](src/md/review.md) asks it to try two callers’ jobs. What happens on success? What should each caller do after a failure? Could a caller break a promise without doing anything Rust forbids?
 
-For a coordinated review across crates, use the [companion prompt](tools/vibelight.md). The [library review guide](review%20guide.md) explains the principles behind both workflows.
+You can follow the same review yourself. Read the public names, signatures and comments first. Follow a re-export to its definition. When a promise seems unclear, use the module table to jump to private declarations, observed callers and facts about the implementation. Automated leads come last.
 
-The index in `.vibelight/md/index.md` lists the targets and how they use one another. Each target’s outline includes private declarations, comments, observed callers, and evidence from function bodies. It also flags possible cleanup work, such as types with the same shape or functions with only one observed caller.
+Ask for a ranked list of changes. Each one should name the caller’s problem, point to the source, describe the edit and migration, and give a test with an expected result. A missing guarantee may take one sentence and a test to fix. A convenience method needs a reason to exist.
 
-A lead is a question. Two types with identical fields may represent different promises. A caller may live outside the workspace. The prompt asks the agent to check the source and documentation before proposing a cleanup plan.
+The [companion prompt](tools/vibelight.md) coordinates reviews across crates using `.vibelight/md/index.md`. The [library review guide](review%20guide.md) explains the principles behind both workflows. For scripts that read the previous schema, run `cargo vibelight --markdown-format jsonl`.
 
 ## Reference
 

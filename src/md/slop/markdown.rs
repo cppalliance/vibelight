@@ -26,6 +26,11 @@ pub(super) fn render(
         stamp::markdown(input.stamp),
         REVIEW_PROMPT.trim()
     );
+    let _ = writeln!(
+        out,
+        "<!-- vibelight-markdown version=\"1\" glossary=\"{}\" -->\n",
+        super::SCHEMA
+    );
     let _ = writeln!(out, "## {} · {target_name}\n", code(&krate.name));
     let _ = write!(out, "Source root {}", code(&input.root));
     if input.shown_dir != "." {
