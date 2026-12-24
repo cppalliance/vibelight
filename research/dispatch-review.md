@@ -14,7 +14,9 @@ Give a fresh reviewer just `target/review-trial/current/md/dispatch.md`. Keep th
 
 > Carry out the review described in the Markdown using only this file as evidence. Read no other files. Make no changes. Return your review in at most 450 words.
 
-Use separate output directories for different prompts. Keep the fixture, model, word limit and evidence fixed. Compare the JSON records after allowing for the line offsets introduced by the prompts. Reveal the source when scoring a review.
+Use separate output directories for different prompts. Keep the fixture, model, word limit and evidence fixed. Check that the evidence agrees after allowing for prompt length in the module ranges. Reveal the source when scoring a review.
+
+To repeat the [format comparison](markdown-review.md), run the same command again with `--markdown-format jsonl` and a different output directory. Give each file to a separate reviewer.
 
 ## What earns credit
 
@@ -37,7 +39,7 @@ Each row represents one independent review. All three received the same 45 recor
 | --- | --- | --- | --- | --- |
 | [Short baseline](dispatch-baseline.md) | Edit | Edit | Missed | Edit |
 | Five review rules and a caller walkthrough | Edit | Edit | Check return expressions and document repeated cancellation | Check the function value, no specific edit |
-| [Revised rules](../src/md/review.md) | Edit | Edit | Verify the boolean, document it and test the retry | Conditional edit |
+| Revised rules at `2bb4831` | Edit | Edit | Verify the boolean, document it and test the retry | Conditional edit |
 
 All three preserved the deliberate distinctions. The baseline and the first rules prompt both ranked a queue optimization second. The revision asked for public contract issues first and required an exact edit after a conditional check. It also caught an ambiguous result for a same-weight amendment.
 

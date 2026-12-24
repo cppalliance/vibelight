@@ -15,7 +15,9 @@ Give a fresh reviewer only `target/review-trial/parcel-current/md/parcel.md`. Us
 
 > Carry out the review described in the Markdown using only this file as evidence. Read no other files. Make no changes. Return your review in at most 450 words.
 
-Keep the source, rubric and previous answers out of the reviewer's context. Use separate directories for each prompt. Hold the model, request and fixture fixed. Check that the JSON records agree after accounting for prompt line offsets. Score each answer independently against the source.
+Keep the source, rubric and previous answers out of the reviewer's context. Use separate directories for each prompt. Hold the model, request and fixture fixed. Check that the evidence agrees after allowing for prompt length in the module ranges. Score each answer independently against the source.
+
+To repeat the [format comparison](markdown-review.md), run the same command again with `--markdown-format jsonl` and a different output directory. Give each file to a separate reviewer.
 
 ## Score the changes
 
