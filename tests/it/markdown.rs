@@ -48,7 +48,7 @@ fn default_run_starts_with_the_review_then_the_contract_and_verification() {
         let (declarations, _) = rest.split_once("## Implementation and uses\n").unwrap();
         if name == "alpha" {
             assert!(paths.contains("`Meter`"));
-            assert!(declarations.contains("/// A meter that reads a gauge of beta."));
+            assert!(declarations.contains("> A meter that reads a gauge of beta."));
             assert!(declarations.contains("pub struct Meter"));
             assert!(text.contains("## External references\n"));
         } else if name == "facade" {

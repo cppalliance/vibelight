@@ -114,8 +114,8 @@ pub(super) fn code(text: &str) -> String {
 /// hanging indents so a reader can follow them without horizontal scrolling.
 /// Split an indivisible word only if it would overflow a tool's line limit.
 fn literal(out: &mut String, mut line: &str, rust: bool) {
-    let width = 116;
-    if line.len() <= width || (rust && line.chars().count() <= LINE_CAP) {
+    let width = 88;
+    if line.len() <= width {
         let _ = writeln!(out, "{line}");
         return;
     }
@@ -131,10 +131,25 @@ fn literal(out: &mut String, mut line: &str, rust: bool) {
     };
     while let Some((end, _)) = line.char_indices().nth(width) {
         let head = &line[..end];
-        let cut = head
-            .rfind(' ')
-            .filter(|&i| i > 0)
-            .or_else(|| line[end..].find(' ').map(|i| end + i));
+        let cut = if rust && line.chars().count() <= LINE_CAP {
+            // Only fold at a field/parameter boundary or before a return
+            // type or a generated comment. Keep quoted values intact.
+            if line.contains('"') || line.trim_start().starts_with("//") {
+                break;
+            }
+            [
+                head.rfind(", ").map(|i| i + 1),
+                head.rfind(" -> "),
+                head.rfind("  // "),
+            ]
+            .into_iter()
+            .flatten()
+            .max()
+        } else {
+            head.rfind(' ')
+                .filter(|&i| i > 0)
+                .or_else(|| line[end..].find(' ').map(|i| end + i))
+        };
         let stop = line
             .char_indices()
             .nth(LINE_CAP - indent.len())
@@ -151,7 +166,7 @@ fn literal(out: &mut String, mut line: &str, rust: bool) {
 
 pub(super) fn fence(out: &mut String, language: &str, content: &str) {
     let mut block = String::new();
-    for line in content.lines() {
+    for line in content.lines().flat_map(|s| s.split('\r')) {
         literal(&mut block, line, language == "rust");
     }
     // Only a line of bare delimiter characters can close a fenced block.
@@ -179,18 +194,90 @@ pub(super) fn comment(out: &mut String, prefix: &str, text: &str) {
     }
 }
 
-/// Let a doc paragraph flow as text without activating links, block markup,
-/// raw HTML or images. All link destinations must come from our own targets.
-pub(super) fn quote(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if matches!(
-            c,
-            '\\' | '[' | ']' | '<' | '>' | '&' | '*' | '#' | '~' | '|'
-        ) {
-            out.push('\\');
-        }
-        out.push(c);
+/// A paragraph can contain Rust paths and ordinary inline code. Leave more
+/// complex markup (including examples and links) inside a literal block.
+/// The source must never add sections, images or clickable destinations.
+pub(super) fn paragraph(text: &str) -> Option<String> {
+    if ["```", "~~~", "://", "www.", "](", "]["]
+        .iter()
+        .any(|p| text.contains(p))
+        || text.contains(['\r', '@'])
+    {
+        return None;
     }
-    out
+    let mut out = String::new();
+    for raw in text.lines() {
+        if raw.chars().count() > 400 || raw.starts_with("    ") {
+            return None;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let line = raw.trim_end();
+        if let Some(heading) = line
+            .trim_start_matches('#')
+            .strip_prefix(' ')
+            .filter(|_| line.starts_with('#'))
+        {
+            let _ = write!(out, "**{}**", inline(heading)?);
+        } else {
+            out.push_str(&inline(line)?);
+        }
+    }
+    Some(out)
+}
+
+/// Strip rustdoc's brackets from implicit code links, and keep their labels.
+/// Protect all other punctuation that could open a link or change the layout.
+fn inline(mut line: &str) -> Option<String> {
+    fn prose(out: &mut String, text: &str) -> Option<()> {
+        for c in text.chars() {
+            match c {
+                '<' | '>' | '\\' => return None,
+                '[' | ']' | '&' | '*' | '#' | '~' | '|' => out.push('\\'),
+                _ => {}
+            }
+            out.push(c);
+        }
+        Some(())
+    }
+    let mut out = String::new();
+    if line.contains("``") {
+        return None;
+    }
+    while let Some((before, rest)) = line.split_once('`') {
+        let (span, after) = rest.split_once('`')?;
+        // Only remove brackets *around* a complete code span. A literal
+        // escaped bracket inside the span is part of the contract.
+        if let (Some(prefix), Some(suffix)) = (before.strip_suffix('['), after.strip_prefix(']')) {
+            prose(&mut out, prefix)?;
+            line = suffix;
+        } else {
+            prose(&mut out, before)?;
+            line = after;
+        }
+        let _ = write!(out, "`{span}`");
+    }
+    prose(&mut out, line)?;
+    Some(out)
+}
+
+pub(super) fn documentation(out: &mut String, text: &str, indent: &str) {
+    if let Some(prose) = paragraph(text) {
+        for line in prose.lines() {
+            if line.is_empty() {
+                let _ = writeln!(out, "{indent}>");
+            } else {
+                let _ = writeln!(out, "{indent}> {line}");
+            }
+        }
+    } else {
+        let mut quoted = String::new();
+        comment(&mut quoted, "///", text);
+        let mut block = String::new();
+        fence(&mut block, "rust", &quoted);
+        for line in block.trim_end().lines() {
+            let _ = writeln!(out, "{indent}{line}");
+        }
+    }
 }

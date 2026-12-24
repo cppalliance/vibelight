@@ -70,8 +70,8 @@ pub struct Unreachable;
     let (api, other, facts) = sections(&text);
     for item in [
         "src/detail.rs",
-        "/// A receiver.",
-        "/// Can callers observe this?",
+        "> A receiver.",
+        "Can callers observe this?",
         "pub trait Read",
         "impl Read for Channel",
         "pub fn close",
@@ -114,7 +114,7 @@ impl<T> Wrapper<T> where T: Copy { pub fn last(&self) -> T { self.0 } }
 ",
     )]);
     let (api, other, facts) = sections(&text);
-    assert!(api.contains("/// Second component.") && api.contains("field .1"));
+    assert!(api.contains("Second component.") && api.contains("field .1"));
     assert!(
         api.contains("pub fn last") && api.matches("where T: Copy").count() == 2,
         "{api}"
@@ -194,4 +194,15 @@ fn cycles_keep_their_actual_evidence_mode() {
     assert!(resolved.contains("### `module-cycle` · resolved"));
     assert!(resolved.contains("alpha") && !resolved.contains("beta"));
     assert!(lexical.contains("beta"));
+}
+
+#[test]
+fn only_rustdoc_brackets_outside_code_spans_are_markup() {
+    let path = r"Use [`escape`] to write `\/`, `\\` and `\[` in a path.";
+    let source = format!("/// {path}\npub fn escape() {{}}\n");
+    let text = review(&[("src/lib.rs", &source)]);
+    assert!(
+        text.contains(r"> Use `escape` to write `\/`, `\\` and `\[` in a path."),
+        "{text}"
+    );
 }

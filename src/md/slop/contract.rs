@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use super::markdown::supporting;
-use super::prose::{code, comment, detail, fence};
+use super::prose::{code, comment, detail, documentation, fence, paragraph};
 use super::{Entry, Node};
 
 /// The path of the enclosing type, if any. The catalog groups methods under
@@ -49,6 +49,7 @@ pub(super) fn declarations(entries: &[Entry], module: &str, api: bool) -> String
             .unwrap_or_default();
         let mut snippet = String::new();
         let mut active_impl = None;
+        let mut in_list = false;
         for entry in batch {
             let r = &entry.records[0];
             let header = r.field("impl");
@@ -64,7 +65,37 @@ pub(super) fn declarations(entries: &[Entry], module: &str, api: bool) -> String
                 header
             };
             let mut rust = String::new();
-            let line = declaration(&mut rust, entry);
+            let line = declaration(&mut rust, entry, api);
+            let doc = entry
+                .records
+                .get(1)
+                .and_then(|d| d.field("text"))
+                .filter(|_| api);
+            if api
+                && matches!(r.field("k"), Some("field" | "variant"))
+                && line.chars().count() < 200
+                && rust.is_empty()
+            {
+                if let Some(prose) = doc
+                    .and_then(paragraph)
+                    .filter(|p| !p.contains("\n\n") && p.chars().count() < 400)
+                {
+                    flush(&mut out, &mut snippet);
+                    let _ = writeln!(
+                        out,
+                        "- {} {} — {}",
+                        source(r).1,
+                        code(&line),
+                        prose.replace('\n', " ")
+                    );
+                    in_list = true;
+                    continue;
+                }
+            }
+            if in_list {
+                out.push('\n');
+                in_list = false;
+            }
             if !snippet.is_empty() && (!rust.is_empty() || r.field("k") == Some("impl")) {
                 snippet.push('\n');
             }
@@ -77,17 +108,32 @@ pub(super) fn declarations(entries: &[Entry], module: &str, api: bool) -> String
                 let _ = writeln!(snippet, "{:width$}  {indent}{doc}", "");
             }
             let _ = writeln!(snippet, "{:>width$}  {indent}{line}", source(r).1);
+            if let Some(doc) = doc {
+                flush(&mut out, &mut snippet);
+                documentation(&mut out, doc, "");
+                out.push('\n');
+            }
         }
-        fence(&mut out, "rust", &snippet);
+        flush(&mut out, &mut snippet);
+        if in_list {
+            out.push('\n');
+        }
     }
     out
 }
 
-/// Keep documentation, constraints and comments directly above the signature.
-fn declaration(out: &mut String, entry: &Entry) -> String {
+fn flush(out: &mut String, snippet: &mut String) {
+    if !snippet.is_empty() {
+        fence(out, "rust", snippet);
+        snippet.clear();
+    }
+}
+
+/// Public docs follow their signature. Private docs stay inside the excerpt.
+fn declaration(out: &mut String, entry: &Entry, api: bool) -> String {
     let r = &entry.records[0];
     let kind = r.required("k");
-    if let Some(doc) = entry.records.get(1) {
+    if let Some(doc) = entry.records.get(1).filter(|_| !api) {
         comment(
             out,
             if kind == "mod" { "//!" } else { "///" },

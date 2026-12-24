@@ -119,6 +119,9 @@ fn paths(out: &mut String, records: &[Node]) {
     for r in records.iter().filter(|r| r.field("k") == Some("surface")) {
         if first {
             out.push_str("## Public paths\n\n");
+            if records.iter().any(|r| r.get("stem").is_some()) {
+                out.push_str("Use the names on the left. Arrows point to definitions. Linked paths and their source locations belong to the linked crate.\n\n");
+            }
             first = false;
         }
         let _ = write!(out, "- {}", code(r.required("path")));
@@ -149,9 +152,7 @@ fn paths(out: &mut String, records: &[Node]) {
         }
         out.push('\n');
         if let Some(summary) = r.field("summary") {
-            for line in summary.lines() {
-                let _ = writeln!(out, "  > {}", super::prose::quote(line));
-            }
+            super::prose::documentation(out, summary, "  ");
         }
     }
     if !first {
