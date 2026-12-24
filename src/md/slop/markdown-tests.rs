@@ -165,6 +165,17 @@ pub fn check() {
 }
 
 #[test]
+fn a_long_signature_keeps_the_result_and_its_error_together() {
+    let text = review(&[(
+        "src/lib.rs",
+        "pub struct StoreError;\npub fn lookup_provider_by_name(query: &str, exact: bool) -> Result<(String, bool), StoreError> { todo!() }",
+    )]);
+    assert!(text.contains(
+        "lookup_provider_by_name(query: &str, exact: bool)\n        -> Result<(String, bool), StoreError>"
+    ));
+}
+
+#[test]
 fn wide_evidence_wraps_without_dropping_unicode_or_the_tail() {
     let doc = "界".repeat(LINE_CAP * 3);
     let source = format!("/// {doc}END\npub struct Wide;\n");

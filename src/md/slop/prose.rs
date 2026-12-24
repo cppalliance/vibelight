@@ -110,28 +110,31 @@ pub(super) fn code(text: &str) -> String {
     format!("{fence}{pad}{text}{pad}{fence}")
 }
 
-/// Prefer a field or parameter boundary. The scanner skips literals, so a
-/// comma or space in a wire key cannot become a line break in the outline.
+/// Keep return types together, then prefer field or parameter boundaries.
+/// Skip literals so commas and spaces inside a wire key stay intact.
 fn rust_break(line: &str, end: usize) -> Option<usize> {
     let mut i = 0;
+    let mut arrow = None;
     let mut last = None;
     let mut space = None;
     let wide = line.chars().count() > LINE_CAP;
     while i < line.len() {
-        if i >= end && (!wide || last.is_some() || space.is_some()) {
+        if i >= end && (!wide || arrow.is_some() || last.is_some() || space.is_some()) {
             break;
         }
         let rest = &line[i..];
         if rest.starts_with(", ") {
             last = Some(i + 1);
-        } else if rest.starts_with(" -> ") || rest.starts_with("  // ") {
+        } else if rest.starts_with(" -> ") && i > 0 {
+            arrow = Some(i);
+        } else if rest.starts_with("  // ") && i > 0 {
             last = Some(i);
         } else if wide && i > 0 && rest.starts_with(' ') {
             space = Some(i);
         }
         i = crate::source::token_end(line, i);
     }
-    last.or(space)
+    arrow.or(last).or(space)
 }
 
 /// Keep ordinary Rust signatures on one line. Give long evidence lists
