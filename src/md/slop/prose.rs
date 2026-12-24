@@ -178,3 +178,19 @@ pub(super) fn comment(out: &mut String, prefix: &str, text: &str) {
         out.push('\n');
     }
 }
+
+/// Let a doc paragraph flow as text without activating links, block markup,
+/// raw HTML or images. All link destinations must come from our own targets.
+pub(super) fn quote(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if matches!(
+            c,
+            '\\' | '[' | ']' | '<' | '>' | '&' | '*' | '#' | '~' | '|'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}

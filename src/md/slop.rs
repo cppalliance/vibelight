@@ -259,9 +259,8 @@ pub(crate) struct Outline<'a> {
     pub(crate) target: AnalysisTarget<'a>,
     pub(crate) facts: Facts<'a>,
     entries: Vec<Entry>,
-    /// Splitting API from internal declarations can separate an inherent
-    /// method from the exact impl header it belongs to.
-    include_inherent_headers: bool,
+    /// The grouped view needs additional context for impls and re-exports.
+    format: super::Format,
 }
 
 impl<'a> Outline<'a> {
@@ -357,7 +356,7 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
         target,
         facts: Facts::new(target),
         entries: Vec::new(),
-        include_inherent_headers: input.format == super::Format::Markdown,
+        format: input.format,
     };
     let krate = outline.krate();
     let order = sorted_modules(krate);

@@ -52,7 +52,9 @@ fn default_run_starts_with_the_review_then_the_contract_and_verification() {
             assert!(declarations.contains("pub struct Meter"));
             assert!(text.contains("## External references\n"));
         } else if name == "facade" {
-            assert!(paths.contains("`alpha::Meter`"));
+            assert!(paths.contains("[`alpha::Meter`](alpha.md) · `src/lib.rs:6`"));
+            assert!(paths.contains("A meter that reads a gauge of beta."));
+            assert!(paths.contains("[`beta::parts::Gauge`](beta.md)"));
         }
         check_ranges(&text);
     }

@@ -121,14 +121,38 @@ fn paths(out: &mut String, records: &[Node]) {
             out.push_str("## Public paths\n\n");
             first = false;
         }
-        let _ = write!(out, "- {} {}", code(r.required("path")), r.required("kind"));
-        if let Some(item) = r.field("item") {
-            let _ = write!(out, " → {}", code(item));
+        let _ = write!(out, "- {}", code(r.required("path")));
+        if let Some(stem) = r.field("stem") {
+            // The Rust re-export below keeps the path as written, which may
+            // itself be an alias. Link straight to the defining target here.
+            let definition = format!("{stem}::{}", r.required("definition"));
+            let label = code(&definition);
+            if stem
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            {
+                let _ = write!(out, " → [{label}]({stem}.md)");
+            } else {
+                let _ = write!(out, " → {label}");
+            }
+            if let Some(loc) = r.field("loc") {
+                let _ = write!(out, " · {}", code(loc));
+            }
+        } else {
+            let _ = write!(out, " {}", r.required("kind"));
+            if let Some(item) = r.field("item") {
+                let _ = write!(out, " → {}", code(item));
+            }
         }
         if r.get("test_support").is_some() {
             out.push_str(" · test support");
         }
         out.push('\n');
+        if let Some(summary) = r.field("summary") {
+            for line in summary.lines() {
+                let _ = writeln!(out, "  > {}", super::prose::quote(line));
+            }
+        }
     }
     if !first {
         out.push('\n');

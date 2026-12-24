@@ -598,8 +598,9 @@ fn impl_members(outline: &mut Outline<'_>, i: usize, module: ModId, owner: &[Str
             meta: &member.meta,
             loc: member.loc,
             module,
-            impl_header: (outline.include_inherent_headers || matches!(at, ItemRef::TraitImpl(..)))
-                .then_some(item.header.as_str()),
+            impl_header: (outline.format == crate::md::Format::Markdown
+                || matches!(at, ItemRef::TraitImpl(..)))
+            .then_some(item.header.as_str()),
             test_support: ts,
         };
         member_record(outline, &place, member, owner);

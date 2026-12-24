@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::analysis::AnalysisRun;
+use crate::analysis::{AnalysisRun, ItemId, ItemRef};
 use crate::md::leads::{Lead, Mode};
 use crate::md::slop::facts::{module_path, sort_paths, subject, texts_by_decl};
 use crate::md::slop::items::under;
@@ -98,6 +98,24 @@ pub(crate) fn surface(outline: &Outline<'_>) -> Vec<Node> {
                 .str("kind", kind)
                 .opt_str("item", (item != path).then_some(item))
                 .flag("test_support", entry.test_support);
+            if let (crate::md::Format::Markdown, Kind::Cross(_, cross)) =
+                (outline.format, &entry.kind)
+            {
+                let target = cross.krate;
+                let item = match cross.reach {
+                    model::Reach::Decl(d) => ItemRef::Decl(d),
+                    model::Reach::Value(at) => ItemRef::Value(at),
+                };
+                let id = ItemId { target, item };
+                obj.str("stem", &run.targets[target].stem)
+                    .str("definition", run.path(id).join("::"))
+                    .opt_str("summary", run.summary(id));
+                if let Some(loc) = run.loc(id) {
+                    let mut loc = outline.loc(target, loc);
+                    loc.stem = None;
+                    obj.loc("loc", &loc);
+                }
+            }
             obj.build()
         })
         .collect();
