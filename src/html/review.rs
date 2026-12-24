@@ -591,9 +591,11 @@ impl View<'_> {
                 .iter()
                 .filter(|i| i.attached == Some(d))
                 .filter_map(|i| i.trait_.as_ref())
-                .map(|base| base.text.visible(&k.refs))
+                .map(|base| text(&page, &base.text))
                 .collect::<Vec<_>>();
-            fact(out, "Implements", &traits.join(", "));
+            if !traits.is_empty() {
+                let _ = write!(out, "<dt>Implements</dt><dd>{}</dd>", traits.join(", "));
+            }
             if let Shape::Trait { bounds, prefix, .. } = &ty.shape {
                 fact(out, "Qualifiers", prefix);
                 fact(out, "Supertraits", bounds);

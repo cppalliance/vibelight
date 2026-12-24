@@ -52,9 +52,48 @@ fn the_same_public_review_follows_exports_in_every_library() {
     }
     let facade = public(&data, "facade");
     assert!(facade.contains("alpha.html#api.Meter"));
+    assert!(
+        facade.contains(r##"<dt>Implements</dt><dd><a href="#api.Reads">alpha::Reads</a></dd>"##)
+    );
     assert!(facade.contains("href=\"#api.Gauge\""));
     let other = report(&repo);
     assert_eq!(data, other);
+}
+
+#[test]
+fn implemented_traits_link_to_public_definitions_across_crates() {
+    let (_tmp, repo) = garden("crates = [\"sample\", \"crates/alpha\", \"crates/facade\"]\n");
+    write_crate(
+        &repo.join("sample"),
+        "sample",
+        "[dependencies]\nfacade = { path = \"../crates/facade\" }\n",
+        &[(
+            "src/lib.rs",
+            r"
+            use facade::Reads;
+            pub struct Sensor;
+            impl Reads for Sensor { fn read(&self) -> u32 { 1 } }
+            pub trait SendTo<T> {}
+            impl SendTo<u32> for Sensor {}
+            trait Hidden {}
+            impl Hidden for Sensor {}
+        ",
+        )],
+    );
+    let data = report(&repo);
+    let sample = public(&data, "sample");
+    let (_, row) = sample.split_once("<dt>Implements</dt><dd>").unwrap();
+    let (traits, _) = row.split_once("</dd>").unwrap();
+    assert!(
+        traits.contains(r#"<a class="cross" href="alpha.html#api.Reads">Reads</a>"#),
+        "{traits}"
+    );
+    assert!(
+        traits.contains(r##"<a href="#api.SendTo">SendTo</a>&lt;u32&gt;"##),
+        "{traits}"
+    );
+    assert!(traits.contains("Hidden") && !traits.contains("#api.Hidden"));
+    assert!(public(&data, "alpha").contains(r#"id="api.Reads""#));
 }
 
 #[test]

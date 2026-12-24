@@ -166,7 +166,9 @@ When a crate has public modules, the sidebar groups its top-level items under **
 
 Drag the sidebar’s right edge to resize it, or focus the divider and use the left and right arrow keys. Double-click the divider to restore the default width. Both views share the width across tabs and remember it on reload when browser storage is available. Hover over a shortened name to read the full path. On narrow screens, open **Exports** and scroll sideways to read long paths.
 
-Every type gets a page with its Rust kind, visibility, derives and explicitly implemented traits. Select a name in a synopsis table to reach its declaration, documentation and source. A synopsis uses the first sentence of the documentation. Private and restricted fields appear in shaded tables. Private types have no pages in this view.
+Every type gets a page with its Rust kind, visibility, derives and explicitly implemented traits. In **Implements**, select a trait to read its contract. Links stay in the current crate when it exports the trait, then fall back to the defining crate. Traits without a public page in the report stay plain text.
+
+Select a name in a synopsis table to reach its declaration, documentation and source. A synopsis uses the first sentence of the documentation. Private and restricted fields appear in shaded tables. Private types have no pages in this view.
 
 A method taking `&self` has no receiver marker. A trailing `mut` means `&mut self`. A function without a receiver on a type is `static`. A Rust `const fn` is `constexpr`. Shared and mutable references appear as `T&` and `T mut&`. The return type brightens on hover or when you select the detail.
 
