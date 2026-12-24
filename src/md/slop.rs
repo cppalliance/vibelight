@@ -15,6 +15,7 @@ mod split;
 mod wire;
 
 pub(crate) use architecture::workspace_evidence;
+pub(crate) use prose::{code, outline_url};
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;

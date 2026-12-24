@@ -20,7 +20,7 @@ On Windows, in PowerShell:
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/cppalliance/vibelight/releases/latest/download/vibelight-installer.ps1 | iex"
 ```
 
-To try the latest changes, use the [nightly](https://github.com/cppalliance/vibelight/releases/tag/nightly) prerelease. It is rebuilt once a day when `master` has new commits, for the same platforms, and each build replaces the one before. `vibelight --version` names the build's commit and date.
+To try the latest changes, use the [nightly](https://github.com/cppalliance/vibelight/releases/tag/nightly) prerelease. It is rebuilt once a day when `master` has new commits, for the same platforms, and each build replaces the one before. The nightly archive contains the standalone `vibelight` executable. Run `vibelight --version` for its commit and date. For the Cargo subcommand, use `cargo install vibelight`.
 
 vibelight is also on crates.io, so `cargo install vibelight` builds and installs the latest published version. To build your own copy, run `cargo install --path .` in a checkout of this repository.
 
@@ -36,7 +36,7 @@ vibelight [<crate-dir-or-file.rs>...] [-o <dir>] [--markdown-format markdown|jso
 cargo vibelight ../my-crate -o outline
 ```
 
-`cargo install vibelight` installs both binaries together. Cargo invokes `cargo-vibelight`, which runs `vibelight` in the same folder and passes through its exit code. If the sibling is missing, the error names the expected path and gives the install command.
+`cargo install vibelight` installs both binaries together. Cargo invokes `cargo-vibelight`, which runs `vibelight` in the same folder and passes through its exit code. If the sibling is missing, the error names the expected path and gives the install command. If the file is present but cannot run, check the path and the operating system error before reinstalling.
 
 When calling `cargo-vibelight` directly, spell a first path named `vibelight` as `./vibelight`. The shim consumes a leading bare `vibelight` as Cargo’s subcommand name. Both `cargo-vibelight ./vibelight` and `cargo vibelight vibelight` select that directory.
 
@@ -70,7 +70,7 @@ It leaves out each workspace member that only supports development:
 - a member whose name, or a folder on its path, holds the word `fuzz`, `bench`, `example`, `test`, or `fixtures`, or one of their plurals and kin, reading names as words split at `-` and `_`;
 - a member that other members depend on only as a build dependency or only as a dev dependency.
 
-A repository that is one crate gets `crates = ["."]` in place of `workspace = true`. The file is yours to edit, and vibelight never rewrites it. With no `Cargo.toml` at or above the current folder, the run stops with a usage error.
+A repository that is one crate gets `crates = ["."]` in place of `workspace = true`. VibeLight announces the new file immediately, even if no selected crate can be outlined. Edit the selection and retry. Creation is exclusive and later runs leave the file alone. With no `Cargo.toml` at or above the current folder, the run stops with a usage error.
 
 ## Targets
 
@@ -82,6 +82,8 @@ In a crate directory, vibelight reads `Cargo.toml` for the package name and any 
 - A single `.rs` file is named after its file stem.
 
 The workspace reserves `index` for its Markdown index and HTML overview. A target named `index` gets `index.lib.md`, `index.bin.md` or `index.file.md` according to its kind. This also applies to spelling variants such as `Index.rs`, which produces `Index.file.md`. The target keeps its original display name.
+
+Each outline must be a single file directly inside `md`. VibeLight rejects names containing path separators, colons or control characters before writing reports. Windows also rejects reserved device names and invalid filename characters. Spaces and punctuation such as `#` stay in the filename. Markdown links encode the destination, so `demo #1.md` has the link target `demo%20%231.md`.
 
 Tests, benches, examples, `build.rs`, and doc tests are not outlined and get no records, but the markdown's census reads them: their qualified paths and the names they write count toward the facts and leads of the code they use. Code behind a plain `cfg(test)` is never in the catalog either. A root `Cargo.toml` with only a `[workspace]` table is not a crate, so point vibelight at a member crate's directory, or let the config choose the members.
 
@@ -98,7 +100,7 @@ For named crates, the first crate’s workspace root sets the base for displayed
 
 Three cases get a `note:` line on stderr, which is not a warning, and the exit code stays 0. A crate that `crates` names and `exclude` also matches is left out, with a line that says so, because that is probably a mistake. A glob that matches no crate gets `note: exclude pattern <glob> matches no crate`, so a typo cannot quietly keep the build tools in; a run of named crates leaves this note out, since it never looks at the rest. And a crate in the run with nothing to outline, such as one with only tests, is skipped with a line that says why. A single named crate with nothing to outline is still an error. If two targets would write the same file, VibeLight names the conflict and stops before writing reports. On Windows and macOS this check ignores case.
 
-In the HTML file, a type, trait, or re-export that resolves into another crate of the run links to that crate's page, as `index.html#runvil_model_client/full/type.runvil_model_client.model.ModelSet`. A re-exported function, constant, or static links the same way, however many crates re-export it on the way, as `index.html#runvil_engine/full/fn.runvil_engine.execute.perform_vfs_op`. vibelight finds the other crate through the `[dependencies]` and `[build-dependencies]` of `Cargo.toml`, the `[build_dependencies]` spelling Cargo still reads, and the same tables under every `[target.*]`, including `workspace = true` entries, `package = "..."` renames, and `[lib] name`, but only path dependencies. The dev tables, `[dev-dependencies]` and `[dev_dependencies]`, are never followed. A crate can name only its own dependencies, and a type whose crate is not in the run stays plain text. In the markdown, an `external` record names each item of another crate that the declarations name, with how often and by what, and its doc summary when that crate is in the run.
+In the HTML file, a type, trait, or re-export that resolves into another crate of the run links to that crate's page, as `index.html#runvil_model_client/full/type.runvil_model_client.model.ModelSet`. A re-exported function, constant, or static links the same way, however many crates re-export it on the way, as `index.html#runvil_engine/full/fn.runvil_engine.execute.perform_vfs_op`. vibelight finds the other crate through the `[dependencies]` and `[build-dependencies]` of `Cargo.toml`, the `[build_dependencies]` spelling Cargo still reads, and the same tables under every `[target.*]`, including `workspace = true` entries, `package = "..."` renames, and `[lib] name`, but only path dependencies. The dev tables, `[dev-dependencies]` and `[dev_dependencies]`, are never followed. A binary can also name its own package’s library by its crate name. An explicit dependency with that name takes precedence. HTML links and Markdown usage counts follow the same resolution. A type whose crate is outside the run stays plain text. In the markdown, an `external` record names each item of another crate that the declarations name, with how often and by what, and its doc summary when that crate is in the run.
 
 The markdown is contextual to the run: its leads and facts count what every target and package of the run writes, so adding or excluding a crate can change another crate's markdown, and with it that file's stamp. A cross-crate lead prints in the markdown of every target it involves. An HTML page depends only on its own crate and the crates of the run it links to, and a facade's page also on the crates whose items it shows.
 
@@ -134,7 +136,12 @@ When the folder is vibelight's own, the config's or the default `.vibelight`, ra
 
 Every Markdown outline and each page of Full outline starts with a stamp, the UTC time its content last changed, such as `*Updated 2026-01-01T00:00:00Z*` in markdown, an `<!-- Updated ... -->` comment that opens `index.html`, and a line at the top of each page's content. `index.md`, the `.gitignore`, the search index, and the app have none. A run rewrites a file only when its content changed, so the stamp moves only with the content. Inside `index.html` each page keeps its own stamp, so a page that did not change keeps its stamp when another page did, and the comment that opens the file moves with any change to it. The time comes from `SOURCE_DATE_EPOCH` when it is set, for reproducible builds, and otherwise from the clock; a value that is not a whole number of seconds stops the run before it writes anything.
 
-The folder holds what the last run wrote. After writing, a run removes each outline that no crate of the run writes any more, such as the files of a crate that was renamed, removed, or excluded, with a `note:` line for each. Only files that start the way every outline does count: in `md`, a `.md` file with the stamp line followed by the `<!-- vibelight-outline -->` marker or the legacy `vibelight-outline` header record, or an outline of the older markdown format, whose crate anchor opens the file or follows the stamp and a blank line; in the folder, an `.html` file with the stamp comment and then the doctype. So a README beside them, other file types, and the index in `md` are left alone. A run that names one crate leaves only that crate's files, so use `-o` for a one-off outline of a crate the config leaves out.
+After writing, VibeLight removes stale reports from the previous run and prints a `note:` for each one. A stamped file must carry a timestamp shaped like `2026-01-01T00:00:00Z` inside the exact Markdown or HTML stamp delimiters. Cleanup recognizes these files.
+
+- In `md`, a stamped `.md` file must have the `<!-- vibelight-outline -->` marker or the legacy `vibelight-outline` header record on the second line. Older Markdown outlines can start with a crate anchor or put it after the stamp and a blank line.
+- In the output folder, a stamped `.html` file must have the doctype immediately after its stamp comment.
+
+The index in `md` and unrelated files stay in place. A run that names one crate leaves only that crate's reports. Use `-o` for a one-off outline of another crate.
 
 Earlier releases wrote the markdown and `index.md` in the folder itself and the HTML in its `html` folder. A run removes what such a release left there, with one `note:` line that counts the files and says where the HTML and the markdown are now: in the folder, each markdown outline and an `index.md` that starts the way the index does; in `html`, the `.html` file, and the `.js` files that releases before it wrote beside it: a page's data file, whose first line is a `vibelightPage(` call, the search index, whose first line is a `vibelightSearch(` call, and the app, whose first line starts with `// vibelight: `. The `html` folder goes too when that leaves it empty. Any other file in either place is left alone.
 
@@ -186,6 +193,8 @@ Drag the sidebar’s right edge to resize it, or focus the divider and use the l
 Every type gets a page with its Rust kind, visibility, derives and explicitly implemented traits. In **Implements**, select a trait to read its contract. Links stay in the current crate when it exports the trait, then fall back to the defining crate. Traits without a public page in the report stay plain text.
 
 Select a name in a synopsis table to reach its declaration, documentation and source. A synopsis uses the first sentence of the documentation. Private and restricted fields appear in shaded tables. Private types have no pages in this view.
+
+A method limited to `Wrapper<String>` or requiring `T: Copy` shows its `impl` header in both the synopsis and the details. The public view and search omit specializations whose self type or type arguments resolve to private types. Full outline keeps those members. The analysis reads the declared constraints and leaves trait solving to Rust.
 
 A method taking `&self` has no receiver marker. A trailing `mut` means `&mut self`. A function without a receiver on a type is `static`. A Rust `const fn` is `constexpr`. Shared and mutable references appear as `T&` and `T mut&`. The return type brightens on hover or when you select the detail.
 
@@ -400,13 +409,13 @@ The markdown has a `spelling` record for each of these items, with its preferred
 
 ## Warnings and exit codes
 
-When vibelight meets something it cannot fully handle, it keeps going and prints a warning on stderr, as `warning: <file>:<line>: <message>`, then a count at the end. Warnings cover files that do not parse, module files that cannot be found, module files that load themselves again, doc files that cannot be read, constructs it does not support (also marked UNSUPPORTED in the outline), invocations of the crate's own `macro_rules!` macros that cannot be expanded, as ``macro `name!` not expanded: <reason>``, and type names it cannot resolve or that are ambiguous, which stay plain text instead of links. When the markdown has spelling records, one more line, `warning: <count> items written more than one way; see spelling records`, counts the items those records name. In a run of several crates, a warning's path starts from the workspace root (or else the first crate), such as `crates/alpha/src/lib.rs:9`.
+When vibelight meets something it cannot fully handle, it keeps going and prints a warning on stderr, as `warning: <file>:<line>: <message>`, then a count at the end. Warnings cover files that do not parse, module files that cannot be found, module files that load themselves again, doc files that cannot be read, constructs it does not support (also marked UNSUPPORTED in the outline), invocations of the crate's own `macro_rules!` macros that cannot be expanded, as ``macro `name!` not expanded: <reason>``, and type names it cannot resolve or that are ambiguous, which stay plain text instead of links. When the markdown has spelling records, one more line, `warning: <count> items written more than one way; see spelling records`, counts the items those records name. In a run of several crates, warning paths start at the workspace root or the first crate. Paths outside that base are absolute so failures on the same line of two different files remain distinguishable.
 
 A `note:` line is not a warning. Notes say that the run wrote `vibelight.toml` or the folder's `.gitignore`, that it skipped a crate with nothing to outline, that a crate the config lists is also excluded, that an `exclude` glob matches no crate, that a `quiet` entry matches no lead, or that it removed an outline no crate writes any more.
 
-- `0`: the files were written, warnings included.
-- `1`: the input cannot be used, for example the path is not a crate, the manifest is workspace-only, a root file cannot be read, `vibelight.toml` has an unknown key, or `SOURCE_DATE_EPOCH` is not a whole number of seconds. The reason is printed on stderr.
-- `2`: a usage error, such as an unknown flag, no crate named and no Rust repository to write a config for, or a config that names no crates, reported by clap.
+- `0` means success. Warnings and notes can accompany a successful report.
+- `1` means the run failed. Check stderr for an unusable input, an invalid config or `SOURCE_DATE_EPOCH`, or a file that could not be read or written. The Cargo subcommand also returns 1 if it cannot find, inspect or launch the sibling executable.
+- `2` means a usage error. Examples include an unknown flag, no input outside a Rust repository, and a config that specifies no selection.
 
 ## Requirements and license
 

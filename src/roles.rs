@@ -11,10 +11,7 @@
 //! `facades` globs, when set, choose the facades in place of the counts.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::{Path, PathBuf};
 
-use crate::glob;
-use crate::manifest::relative;
 use crate::root::TargetKind;
 use crate::surface::{Entry, Kind};
 
@@ -61,22 +58,6 @@ pub(crate) struct Roles {
     /// For each target, the implementation crates of a family it is outside
     /// of whose items it uses directly.
     pub(crate) bypasses: Vec<Vec<usize>>,
-}
-
-/// The config's choice of facades: globs over crate folders, measured from
-/// the config's folder.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Chosen {
-    pub(crate) globs: Vec<String>,
-    pub(crate) from: PathBuf,
-}
-
-impl Chosen {
-    /// Tells whether a glob names the crate folder `dir`.
-    pub(crate) fn names(&self, dir: &Path) -> bool {
-        relative(&self.from, dir)
-            .is_some_and(|rel| self.globs.iter().any(|g| glob::matches(g, &rel)))
-    }
 }
 
 /// Sorts the targets of a run: `kinds`, `surfaces`, and `uses` are each
@@ -393,17 +374,5 @@ mod tests {
     fn a_binary_is_never_a_facade() {
         let roles = of(&[TargetKind::Bin], &[from(0, 3)], &uses(&[], 1), None);
         assert_eq!(roles.each, [Role::Binary]);
-    }
-
-    #[test]
-    fn a_glob_names_a_crate_folder_below_the_config() {
-        let chosen = Chosen {
-            globs: vec!["crates/runvil".to_owned(), "crates/*-api".to_owned()],
-            from: PathBuf::from("/repo"),
-        };
-        assert!(chosen.names(Path::new("/repo/crates/runvil")));
-        assert!(chosen.names(Path::new("/repo/crates/server-api")));
-        assert!(!chosen.names(Path::new("/repo/crates/runvil-engine")));
-        assert!(!chosen.names(Path::new("/elsewhere/crates/runvil")));
     }
 }

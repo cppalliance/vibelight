@@ -9,9 +9,7 @@ use anyhow::{Context, Result, bail};
 use toml::{Table, Value};
 
 use crate::glob;
-use crate::inputs::Selection;
 use crate::manifest::{self, relative};
-use crate::roles::Chosen;
 
 /// The file looked up in the current directory and its parents.
 pub(crate) const FILE: &str = "vibelight.toml";
@@ -24,19 +22,21 @@ pub(crate) const OUT: &str = ".vibelight";
 /// folder.
 const MARKDOWN: &str = "md";
 
-/// The crates a config chooses.
+/// The crates a run starts from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Crates {
-    /// Neither `crates` nor a true or directory `workspace` is set.
-    Unset,
-    /// The members of the workspace that holds this directory.
-    Workspace(PathBuf),
-    /// Each plain entry of `crates`, and each crate directory that a glob
-    /// entry matches.
+pub(crate) enum Selection {
+    /// Crate paths from the command line, each of which must be a crate, or
+    /// one `.rs` file. No exclude glob leaves one out.
+    Named(Vec<PathBuf>),
+    /// The config's `crates` selects one standalone `.rs` file or a mix of
+    /// explicit crates and glob matches. A glob match with no targets is
+    /// skipped with a note.
     Listed {
         paths: Vec<PathBuf>,
         globbed: Vec<PathBuf>,
     },
+    /// The members of the workspace that holds this directory.
+    Workspace(PathBuf),
 }
 
 /// A parsed `vibelight.toml`.
@@ -44,7 +44,7 @@ enum Crates {
 pub(crate) struct Config {
     /// The folder that holds the file.
     dir: PathBuf,
-    crates: Crates,
+    selection: Option<Selection>,
     pub(crate) follow: Vec<String>,
     pub(crate) exclude: Vec<String>,
     /// The folder to write into, from `out`, or `.vibelight` beside the file.
@@ -110,13 +110,15 @@ fn parse(path: &Path, text: &str) -> Result<Config> {
     if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
         bail!("{name}: unknown key `{key}`");
     }
-    let crates = match (table.get("workspace"), table.get("crates")) {
+    let selection = match (table.get("workspace"), table.get("crates")) {
         (Some(_), Some(_)) => bail!("{name}: set `workspace` or `crates`, not both"),
-        (Some(Value::Boolean(true)), None) => Crates::Workspace(dir.to_path_buf()),
-        (Some(Value::Boolean(false)) | None, None) => Crates::Unset,
-        (Some(Value::String(start)), None) => Crates::Workspace(manifest::join(dir, start)),
+        (Some(Value::Boolean(true)), None) => Some(Selection::Workspace(dir.to_path_buf())),
+        (Some(Value::Boolean(false)) | None, None) => None,
+        (Some(Value::String(start)), None) => {
+            Some(Selection::Workspace(manifest::join(dir, start)))
+        }
         (Some(_), None) => bail!("{name}: `workspace` is true or a directory"),
-        (None, Some(value)) => listed(dir, &strings(&name, "crates", value)?),
+        (None, Some(value)) => Some(listed(dir, &strings(&name, "crates", value)?)),
     };
     let list = |key: &str| match table.get(key) {
         Some(value) => strings(&name, key, value),
@@ -140,7 +142,7 @@ fn parse(path: &Path, text: &str) -> Result<Config> {
     };
     Ok(Config {
         dir: dir.to_path_buf(),
-        crates,
+        selection,
         follow,
         exclude,
         out,
@@ -160,7 +162,7 @@ fn strings(name: &impl Display, key: &str, value: &Value) -> Result<Vec<String>>
         .collect()
 }
 
-fn listed(dir: &Path, entries: &[String]) -> Crates {
+fn listed(dir: &Path, entries: &[String]) -> Selection {
     let mut paths = Vec::new();
     let mut globbed = Vec::new();
     for entry in entries {
@@ -170,26 +172,42 @@ fn listed(dir: &Path, entries: &[String]) -> Crates {
             paths.push(manifest::join(dir, entry));
         }
     }
-    Crates::Listed { paths, globbed }
+    Selection::Listed { paths, globbed }
 }
 
-/// The globs that leave crates out of a run, with the folder they are
-/// measured from: the config's.
+/// Crate folders named by patterns relative to a configuration file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Exclude {
-    pub(crate) globs: Vec<String>,
-    pub(crate) from: PathBuf,
+pub(crate) struct FolderGlobs {
+    globs: Vec<String>,
+    from: PathBuf,
 }
 
-/// An `Exclude` at work on one run. It remembers which globs matched a
-/// crate folder.
+impl FolderGlobs {
+    fn matching(&self, dir: &Path) -> impl Iterator<Item = usize> {
+        let path = relative(&self.from, dir);
+        self.globs
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, pattern)| {
+                path.as_ref()
+                    .is_some_and(|p| glob::matches(pattern, p))
+                    .then_some(i)
+            })
+    }
+
+    pub(crate) fn names(&self, dir: &Path) -> bool {
+        self.matching(dir).next().is_some()
+    }
+}
+
+/// Exclusions also track every matching pattern for the unused-pattern notes.
 pub(crate) struct Filter<'a> {
-    exclude: &'a Exclude,
+    exclude: &'a FolderGlobs,
     matched: Vec<bool>,
 }
 
 impl<'a> Filter<'a> {
-    pub(crate) fn new(exclude: &'a Exclude) -> Self {
+    pub(crate) fn new(exclude: &'a FolderGlobs) -> Self {
         Self {
             exclude,
             matched: vec![false; exclude.globs.len()],
@@ -199,15 +217,10 @@ impl<'a> Filter<'a> {
     /// Tells whether any glob matches the crate folder `dir`. Every glob
     /// that matches it counts as used, not only the first.
     pub(crate) fn excludes(&mut self, dir: &Path) -> bool {
-        let Some(rel) = relative(&self.exclude.from, dir) else {
-            return false;
-        };
         let mut found = false;
-        for (glob, used) in self.exclude.globs.iter().zip(&mut self.matched) {
-            if glob::matches(glob, &rel) {
-                *used = true;
-                found = true;
-            }
+        for index in self.exclude.matching(dir) {
+            self.matched[index] = true;
+            found = true;
         }
         found
     }
@@ -231,7 +244,7 @@ pub(crate) struct Plan {
     /// `None` when neither the command line nor the config names a crate.
     pub(crate) selection: Option<Selection>,
     pub(crate) follow: Vec<String>,
-    pub(crate) exclude: Exclude,
+    pub(crate) exclude: FolderGlobs,
     /// The base folder: the HTML file goes in it, and the markdown outlines
     /// and their index go in its `md` folder.
     out: PathBuf,
@@ -245,7 +258,7 @@ pub(crate) struct Plan {
     pub(crate) quiet: Vec<String>,
     /// The config's `facades` globs, which choose the HTML's facades when
     /// set.
-    pub(crate) facades: Option<Chosen>,
+    pub(crate) facades: Option<FolderGlobs>,
 }
 
 impl Plan {
@@ -267,11 +280,12 @@ impl Plan {
 /// either way. The folder is the one `out` names, then the config's, then
 /// `.vibelight` in the current directory.
 pub(crate) fn plan(paths: &[PathBuf], out: Option<&Path>, config: Option<Config>) -> Plan {
+    let named = (!paths.is_empty()).then(|| Selection::Named(paths.to_vec()));
     let Some(config) = config else {
         return Plan {
-            selection: (!paths.is_empty()).then(|| Selection::Named(paths.to_vec())),
+            selection: named,
             follow: Vec::new(),
-            exclude: Exclude::default(),
+            exclude: FolderGlobs::default(),
             out: out.map_or_else(|| PathBuf::from(OUT), Path::to_path_buf),
             owned: out.is_none(),
             boilerplate: Vec::new(),
@@ -279,24 +293,16 @@ pub(crate) fn plan(paths: &[PathBuf], out: Option<&Path>, config: Option<Config>
             facades: None,
         };
     };
-    let selection = if paths.is_empty() {
-        match config.crates {
-            Crates::Unset => None,
-            Crates::Workspace(dir) => Some(Selection::Workspace(dir)),
-            Crates::Listed { paths, globbed } => Some(Selection::Listed { paths, globbed }),
-        }
-    } else {
-        Some(Selection::Named(paths.to_vec()))
-    };
+    let selection = named.or(config.selection);
     let (out, owned) = match out {
         Some(out) => (out.to_path_buf(), false),
         None => (config.out, true),
     };
-    let facades = config.facades.map(|globs| Chosen {
+    let facades = config.facades.map(|globs| FolderGlobs {
         globs,
         from: config.dir.clone(),
     });
-    let exclude = Exclude {
+    let exclude = FolderGlobs {
         globs: config.exclude,
         from: config.dir,
     };
@@ -331,7 +337,7 @@ mod tests {
              quiet = [\"repeated-number\", \"forwarder:detail::*\"]\n",
         );
         let config = parsed.unwrap();
-        assert_eq!(config.crates, Crates::Workspace(dir.clone()));
+        assert_eq!(config.selection, Some(Selection::Workspace(dir.clone())));
         assert_eq!(config.follow, ["vendor/*"]);
         assert_eq!(
             config.exclude,
@@ -347,7 +353,7 @@ mod tests {
         let (dir, parsed) = config("");
         let config = parsed.unwrap();
         assert_eq!(config.dir, dir);
-        assert_eq!(config.crates, Crates::Unset);
+        assert_eq!(config.selection, None);
         assert_eq!(config.follow, Vec::<String>::new());
         assert_eq!(config.exclude, Vec::<String>::new());
         assert_eq!(config.out, dir.join(".vibelight"));
@@ -359,14 +365,14 @@ mod tests {
     fn workspace_can_name_a_directory_and_crates_can_list_paths() {
         let (dir, parsed) = config("workspace = \"../other\"\n");
         let other = dir.parent().unwrap().join("other");
-        assert_eq!(parsed.unwrap().crates, Crates::Workspace(other));
+        assert_eq!(parsed.unwrap().selection, Some(Selection::Workspace(other)));
         let (dir, parsed) = config("crates = [\"crates/a\", \"./b\"]\n");
         assert_eq!(
-            parsed.unwrap().crates,
-            Crates::Listed {
+            parsed.unwrap().selection,
+            Some(Selection::Listed {
                 paths: vec![dir.join("crates").join("a"), dir.join("b")],
                 globbed: Vec::new(),
-            }
+            })
         );
     }
 
@@ -382,11 +388,11 @@ mod tests {
         fs::create_dir_all(dir.join("crates").join("notes")).unwrap();
         let parsed = parse(&dir.join(FILE), "crates = [\"crates/*\"]\n").unwrap();
         assert_eq!(
-            parsed.crates,
-            Crates::Listed {
+            parsed.selection,
+            Some(Selection::Listed {
                 paths: Vec::new(),
                 globbed: vec![dir.join("crates").join("a"), dir.join("crates").join("b")],
-            }
+            })
         );
     }
 
@@ -408,8 +414,8 @@ mod tests {
         assert!(error("workspace = true\ncrates = []\n").contains("not both"));
     }
 
-    fn globs(list: &[&str], from: &str) -> Exclude {
-        Exclude {
+    fn globs(list: &[&str], from: &str) -> FolderGlobs {
+        FolderGlobs {
             globs: list.iter().map(|g| (*g).to_owned()).collect(),
             from: PathBuf::from(from),
         }
@@ -428,6 +434,22 @@ mod tests {
         assert!(!filter.excludes(Path::new("/repo/crates/build-ui/extra")));
         assert!(!filter.excludes(Path::new("/elsewhere/crates/build-ui")));
         assert_eq!(filter.unmatched(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn facade_and_exclusion_globs_share_the_config_directory() {
+        let (dir, parsed) = config("facades = ['crates/*-api']\nexclude = ['crates/*-api']\n");
+        let plan = plan(&[], None, Some(parsed.unwrap()));
+        let facades = plan.facades.unwrap();
+        let mut filter = Filter::new(&plan.exclude);
+        for (path, expected) in [
+            (dir.join("crates/server-api"), true),
+            (dir.join("crates/server-core"), false),
+            (dir.parent().unwrap().join("crates/server-api"), false),
+        ] {
+            assert_eq!(facades.names(&path), expected);
+            assert_eq!(filter.excludes(&path), expected);
+        }
     }
 
     #[test]
@@ -455,7 +477,7 @@ mod tests {
 
     #[test]
     fn without_globs_nothing_is_excluded_and_nothing_is_unmatched() {
-        let exclude = Exclude::default();
+        let exclude = FolderGlobs::default();
         let mut filter = Filter::new(&exclude);
         assert!(!filter.excludes(Path::new("/repo/crates/beta")));
         assert_eq!(filter.unmatched(), Vec::<String>::new());
@@ -464,7 +486,7 @@ mod tests {
     fn sample_config() -> Config {
         Config {
             dir: PathBuf::from("/repo"),
-            crates: Crates::Workspace(PathBuf::from("/repo")),
+            selection: Some(Selection::Workspace(PathBuf::from("/repo"))),
             follow: vec!["**".to_owned()],
             exclude: vec!["crates/build-*".to_owned()],
             out: PathBuf::from("/repo/.vibelight"),
@@ -494,7 +516,7 @@ mod tests {
         assert_eq!(plan.follow, ["**"]);
         assert_eq!(
             plan.exclude,
-            Exclude {
+            FolderGlobs {
                 globs: vec!["crates/build-*".to_owned()],
                 from: PathBuf::from("/repo"),
             }

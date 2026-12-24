@@ -9,6 +9,70 @@ use crate::support::{
 };
 
 #[test]
+fn sibling_crates_outside_a_workspace_keep_distinct_parse_warnings() {
+    let tmp = scratch("sibling-warnings");
+    let repo = tmp.path();
+    for name in ["a", "b"] {
+        write_crate(
+            &repo.join(name),
+            name,
+            "",
+            &[("src/lib.rs", "fn unfinished( {\n")],
+        );
+    }
+    let check = |count: usize| {
+        let result = vibelight_in(repo, &["a", "b", "-o", "out"]);
+        assert!(result.status.success(), "{result:?}");
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(
+            stderr.matches("cannot parse this file").count(),
+            count,
+            "{stderr}"
+        );
+        assert_eq!(stderr.contains("warning: src/lib.rs:1:"), count == 2);
+        assert!(stderr.contains("/b/src/lib.rs:1:"), "{stderr}");
+    };
+    check(2);
+    fs::write(repo.join("a/src/lib.rs"), "pub fn ok() {}\n").unwrap();
+    check(1);
+}
+
+#[test]
+fn a_new_config_is_announced_even_when_it_selects_no_crates() {
+    let tmp = scratch("creation-note");
+    let repo = tmp.path();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[workspace]\nmembers = ['xtask']\n",
+    )
+    .unwrap();
+    write_crate(
+        &repo.join("xtask"),
+        "xtask",
+        "",
+        &[("src/main.rs", "fn main() {}\n")],
+    );
+    let path = repo.join("vibelight.toml");
+    let failed = |first: bool| {
+        let result = vibelight_in(repo, &[]);
+        assert_eq!(result.status.code(), Some(1));
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(
+            stderr.starts_with("note: created vibelight.toml"),
+            first,
+            "{stderr}"
+        );
+        assert!(stderr.contains("no crate of the run has anything to outline"));
+        fs::read(&path).unwrap()
+    };
+    let config = failed(true);
+    assert_eq!(failed(false), config);
+    fs::write(&path, "workspace = true\nexclude = []\n").unwrap();
+    assert!(vibelight_in(repo, &[]).status.success());
+    assert!(repo.join(".vibelight/md/xtask.md").is_file());
+}
+
+#[test]
 fn a_second_run_gives_identical_bytes() {
     let tmp = tempfile::tempdir().expect("a temporary folder can be made");
     let input = fixtures().join("prompt");

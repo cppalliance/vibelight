@@ -236,15 +236,12 @@ impl Lead {
     }
 }
 
-/// Returns the module that declares an item, as [`Subject::module`] holds
-/// it.
+/// Returns the item's home for [`Subject::module`]. Leads on a submodule
+/// belong to the parent where the `mod` is declared.
 pub(crate) fn module_of(run: &AnalysisRun<'_>, item: ItemId) -> ModId {
-    let krate = &run.krates[item.target];
     match item.item {
-        ItemRef::Module(m) => krate.parent_module(m).unwrap_or(m),
-        ItemRef::Decl(d) | ItemRef::Own(d, _) | ItemRef::Variant(d, _) => krate.decls[d].module,
-        ItemRef::Value(at) => at.module,
-        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => run.impl_home(item.target, i),
+        ItemRef::Module(m) => run.krates[item.target].parent_module(m).unwrap_or(m),
+        _ => run.home(item),
     }
 }
 

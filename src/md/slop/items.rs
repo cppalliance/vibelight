@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use syn::{Expr, UnOp};
 
-use crate::access::Access;
+use crate::access::{Access, ImplAccess};
 use crate::analysis::{ItemId, ItemRef};
 use crate::anatomy::{self, Anatomy};
 use crate::macros;
@@ -74,27 +74,11 @@ pub(crate) fn under(path: &[String], name: &str) -> String {
 fn exposed(outline: &Outline<'_>, item: ItemRef) -> bool {
     let AnalysisTarget { run, target } = outline.target;
     if let ItemRef::TraitImpl(i, _) | ItemRef::Inherent(i, _) = item {
-        if !exposed_impl(outline, i) {
+        if run.impl_access(target, i) != ImplAccess::Public {
             return false;
         }
     }
     run.access_of(ItemId { target, item }) == Some(Access::World)
-}
-
-fn exposed_impl(outline: &Outline<'_>, i: usize) -> bool {
-    let AnalysisTarget { run, target } = outline.target;
-    let owner = run.attached[target][i].map(|d| ItemId::decl(target, d));
-    let imp = &outline.krate().impls[i];
-    // A public generic type can have a specialization for an internal
-    // argument. A reference such as `&Hidden` may have no attached owner.
-    let refs = imp
-        .self_text
-        .refs()
-        .chain(imp.trait_.iter().flat_map(|base| base.text.refs()));
-    owner
-        .into_iter()
-        .chain(refs.filter_map(|r| run.item_of_ref(target, r)))
-        .all(|id| run.access_of(id) == Some(Access::World))
 }
 
 /// Adds every module's records, its items' records, and every macro's.
@@ -166,6 +150,7 @@ struct ImplGroup {
 /// impl block that has them, and then a record for each of their members.
 pub(crate) fn impls(outline: &mut Outline<'_>) {
     let krate = outline.krate();
+    let AnalysisTarget { run, target } = outline.target;
     let mut groups: BTreeMap<(Vec<String>, String), ImplGroup> = BTreeMap::new();
     for (i, item) in krate.impls.iter().enumerate() {
         let (module, path, test_support) = impl_owner(outline, i);
@@ -228,7 +213,7 @@ pub(crate) fn impls(outline: &mut Outline<'_>) {
         outline.push(
             module,
             at[0],
-            exposed_impl(outline, list[0]),
+            run.impl_access(target, list[0]) == ImplAccess::Public,
             obj.build(),
             doc,
         );

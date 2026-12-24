@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use toml::{Table, Value};
 
-use crate::manifest::{self, DEP_TABLES};
+use crate::manifest::{self, Dep, DepKind, Dependency, Manifests};
 
 /// What analysis reads from one package manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,14 +45,6 @@ pub(crate) struct Feature {
     implicit: bool,
 }
 
-/// The table a dependency entry is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum DepKind {
-    Normal,
-    Dev,
-    Build,
-}
-
 /// One dependency entry, keyed by its name, kind, and target table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DepEntry {
@@ -75,36 +67,17 @@ impl DepEntry {
     }
 }
 
-impl DepKind {
-    /// Returns the table a manifest writes for the kind: its first spelling
-    /// in `DEP_TABLES`, the hyphen one.
-    pub(crate) fn table(self) -> &'static str {
-        (DEP_TABLES.iter())
-            .find_map(|&(name, kind)| (kind == self).then_some(name))
-            .unwrap_or_default()
-    }
-}
-
-/// Reads the facts of the package in `dir`; with no manifest there are
-/// none.
-///
-/// # Errors
-/// Returns an error when the manifest cannot be read or parsed.
-pub(crate) fn read(dir: &Path) -> Result<ManifestFacts> {
-    let path = dir.join("Cargo.toml");
-    if !path.is_file() {
-        return Ok(ManifestFacts::default());
-    }
-    let table = manifest::read(&path)?;
-    let workspace_root = manifest::workspace_manifest(dir)?;
-    let workspace = workspace_root
-        .as_ref()
-        .and_then(|root| root.get("workspace"))
-        .and_then(Value::as_table);
-    Ok(facts(dir, &table, workspace))
-}
-
-fn facts(dir: &Path, table: &Table, workspace: Option<&Table>) -> ManifestFacts {
+/// Interpret one set of declarations for both path traversal and analysis.
+/// A directory without a manifest contributes neither facts nor paths.
+pub(crate) fn package(dir: &Path, manifests: &mut Manifests) -> Result<(ManifestFacts, Vec<Dep>)> {
+    let Some(table) = manifests.load(dir)? else {
+        return Ok((ManifestFacts::default(), Vec::new()));
+    };
+    let workspace = manifests.workspace(dir)?;
+    let declarations = manifest::dependencies(dir, &table, workspace.as_ref());
+    let deps = dep_entries(&declarations);
+    let paths = manifest::path_deps(declarations);
+    let workspace = workspace.as_ref().map(manifest::Workspace::settings);
     let package = table.get("package").and_then(Value::as_table);
     let name = package
         .and_then(|p| p.get("name"))
@@ -116,17 +89,17 @@ fn facts(dir: &Path, table: &Table, workspace: Option<&Table>) -> ManifestFacts 
             .and_then(Value::as_bool)
             .unwrap_or(true)
     };
-    let deps = dep_entries(table, workspace);
-    ManifestFacts {
+    let facts = ManifestFacts {
         publish_allowed: name.is_some() && publish(package, workspace),
         name,
-        features: features(table, &deps),
+        features: features(&table, &deps),
         deps,
         build: build_script(dir, package),
-        tests: roots(dir, table, "test", "tests", flag("autotests")),
-        benches: roots(dir, table, "bench", "benches", flag("autobenches")),
-        examples: roots(dir, table, "example", "examples", flag("autoexamples")),
-    }
+        tests: roots(dir, &table, "test", "tests", flag("autotests")),
+        benches: roots(dir, &table, "bench", "benches", flag("autobenches")),
+        examples: roots(dir, &table, "example", "examples", flag("autoexamples")),
+    };
+    Ok((facts, paths))
 }
 
 /// Tells whether `publish` allows publishing: absent, `true`, or a list of
@@ -156,47 +129,18 @@ fn publish(package: Option<&Table>, workspace: Option<&Table>) -> bool {
 
 /// Returns every dependency entry in each kind's table and under each
 /// `[target.'...']` table, sorted; the first entry with a key wins.
-fn dep_entries(table: &Table, workspace: Option<&Table>) -> Vec<DepEntry> {
-    let shared = workspace
-        .and_then(|w| w.get("dependencies"))
-        .and_then(Value::as_table);
-    let mut holders: Vec<(Option<&str>, &Table)> = vec![(None, table)];
-    if let Some(targets) = table.get("target").and_then(Value::as_table) {
-        holders.extend(
-            targets
-                .iter()
-                .filter_map(|(key, value)| Some((Some(key.as_str()), value.as_table()?))),
-        );
-    }
-    let mut out: BTreeMap<(&str, DepKind, Option<&str>), DepEntry> = BTreeMap::new();
-    for (target, holder) in holders {
-        for (key, kind) in DEP_TABLES {
-            let Some(deps) = holder.get(key).and_then(Value::as_table) else {
-                continue;
-            };
-            for (name, value) in deps {
-                out.entry((name.as_str(), kind, target))
-                    .or_insert_with(|| entry(name, kind, target, value, shared));
-            }
-        }
+fn dep_entries(deps: &[Dependency<'_>]) -> Vec<DepEntry> {
+    let mut out = BTreeMap::new();
+    for dep in deps {
+        out.entry((dep.name, dep.kind, dep.target))
+            .or_insert_with(|| entry(dep));
     }
     out.into_values().collect()
 }
 
-fn entry(
-    name: &str,
-    kind: DepKind,
-    target: Option<&str>,
-    value: &Value,
-    shared: Option<&Table>,
-) -> DepEntry {
-    let local = value.as_table();
-    let get = |key: &str| local.and_then(|t| t.get(key));
-    let workspace = get("workspace").and_then(Value::as_bool) == Some(true);
-    let inherited = shared
-        .filter(|_| workspace)
-        .and_then(|s| s.get(name))
-        .and_then(Value::as_table);
+fn entry(dep: &Dependency<'_>) -> DepEntry {
+    let get = |key: &str| dep.local.and_then(|t| t.get(key));
+    let inherited = dep.inherited;
     let mut features = manifest::strings(get("features"));
     features.extend(manifest::strings(inherited.and_then(|t| t.get("features"))));
     features.sort();
@@ -206,9 +150,9 @@ fn entry(
         .and_then(Value::as_str)
         .map(str::to_owned);
     DepEntry {
-        name: name.to_owned(),
-        kind,
-        target: target.map(str::to_owned),
+        name: dep.name.to_owned(),
+        kind: dep.kind,
+        target: dep.target.map(str::to_owned),
         optional: get("optional").and_then(Value::as_bool) == Some(true),
         package,
         features,
@@ -379,8 +323,79 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
+    fn read(dir: &Path) -> Result<ManifestFacts> {
+        package(dir, &mut Manifests::default()).map(|(facts, _)| facts)
+    }
+
     fn owned(items: &[&str]) -> Vec<String> {
         items.iter().map(|i| (*i).to_owned()).collect()
+    }
+
+    #[test]
+    fn paths_and_facts_share_the_selected_manifest_and_workspace() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = tempfile::Builder::new()
+            .prefix(&format!("manifest-snapshot-{}-{id}-", std::process::id()))
+            .tempdir()
+            .unwrap();
+        let root = manifest::normalize(tmp.path()).unwrap();
+        write(
+            &root,
+            "Cargo.toml",
+            r#"
+[workspace]
+members = ["app"]
+[workspace.dependencies]
+alias = { package = "real", path = "vendor/real", features = ["shared"] }
+helper = { path = "tools/helper" }
+"#,
+        );
+        let dir = root.join("app");
+        write(
+            &dir,
+            "Cargo.toml",
+            r#"
+[package]
+name = "app"
+[target.'cfg(unix)'.build-dependencies]
+alias = { workspace = true, features = ["shared", "more"] }
+[target.'cfg(unix)'.build_dependencies]
+alias = { version = "1" }
+[dev-dependencies]
+helper.workspace = true
+[dependencies]
+registry = "1"
+"#,
+        );
+        let mut manifests = Manifests::default();
+        let (facts, paths) = package(&dir, &mut manifests).unwrap();
+        assert_eq!(
+            paths,
+            [Dep {
+                key: "alias".to_owned(),
+                renamed: true,
+                dir: root.join("vendor/real"),
+            }]
+        );
+        assert_eq!(facts.deps.len(), 3);
+        let alias = &facts.deps[0];
+        assert_eq!(alias.name, paths[0].key);
+        assert_eq!(alias.kind, DepKind::Build);
+        assert_eq!(alias.target.as_deref(), Some("cfg(unix)"));
+        assert_eq!(alias.package.as_deref(), Some("real"));
+        assert_eq!(alias.features, ["more", "shared"]);
+        assert_eq!(facts.deps[1].kind, DepKind::Dev);
+        assert_eq!(facts.deps[2].name, "registry");
+
+        // Discovery and analysis see one snapshot. A new run sees edits.
+        write(&dir, "Cargo.toml", "[package]\nname = 'changed'\n");
+        write(&root, "Cargo.toml", "[workspace]\n");
+        assert_eq!(package(&dir, &mut manifests).unwrap(), (facts, paths));
+        let (fresh, paths) = package(&dir, &mut Manifests::default()).unwrap();
+        assert_eq!(fresh.name.as_deref(), Some("changed"));
+        assert_eq!(paths, []);
     }
 
     #[test]

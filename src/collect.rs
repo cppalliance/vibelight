@@ -1334,6 +1334,7 @@ impl Collector<'_> {
             module: here.module,
             loc,
             generics: generics_text,
+            arity: generics.params.len(),
             where_clause,
             shape,
             members,
@@ -1429,6 +1430,8 @@ impl Collector<'_> {
             loc,
             module: here.module,
             header,
+            unbounded_arity: unbounded_arity(i),
+            access: None,
             self_text,
             self_ref,
             trait_,
@@ -2284,6 +2287,43 @@ fn generic_names(generics: &Generics) -> Vec<String> {
             GenericParam::Lifetime(_) => None,
         })
         .collect()
+}
+
+/// Count the parameters of a plain `impl<T> Wrapper<T>`. Comparing this
+/// with the declaration's arity also catches omitted default arguments.
+fn unbounded_arity(item: &ItemImpl) -> Option<usize> {
+    let Type::Path(ty) = &*item.self_ty else {
+        return None;
+    };
+    let params = &item.generics.params;
+    if item.generics.where_clause.is_some() {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &ty.path.segments.last()?.arguments else {
+        return params.is_empty().then_some(0);
+    };
+    if params.len() != args.args.len() {
+        return None;
+    }
+    for (param, arg) in params.iter().zip(&args.args) {
+        let plain = match (param, arg) {
+            (GenericParam::Lifetime(p), GenericArgument::Lifetime(a)) => {
+                p.bounds.is_empty() && p.lifetime == *a
+            }
+            (GenericParam::Type(p), GenericArgument::Type(Type::Path(a))) => {
+                p.bounds.is_empty() && a.path.is_ident(&p.ident)
+            }
+            // A bare const argument also parses as a type path.
+            (GenericParam::Const(p), GenericArgument::Type(Type::Path(a))) => {
+                a.path.is_ident(&p.ident)
+            }
+            _ => false,
+        };
+        if !plain {
+            return None;
+        }
+    }
+    Some(params.len())
 }
 
 /// Returns the one type argument of a path's last segment, such as the `T`

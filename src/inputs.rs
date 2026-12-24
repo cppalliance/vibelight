@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use toml::Value;
 
-use crate::config::{Exclude, Filter};
+use crate::config::{Filter, FolderGlobs, Selection};
 use crate::glob;
-use crate::manifest::{self, Dep, Workspace};
+use crate::manifest::{self, Dep, Manifests};
 use crate::manifest_facts::{self, ManifestFacts};
 use crate::root::{self, Input};
 
@@ -30,23 +30,6 @@ pub(crate) struct Package {
     pub(crate) followed: bool,
     /// What analysis reads from its manifest.
     pub(crate) facts: ManifestFacts,
-}
-
-/// The crates a run starts from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Selection {
-    /// Crate paths from the command line, each of which must be a crate, or
-    /// one `.rs` file. No exclude glob leaves one out.
-    Named(Vec<PathBuf>),
-    /// The config's `crates` selects one standalone `.rs` file or a mix of
-    /// explicit crates and glob matches. A glob match with no targets is
-    /// skipped with a note.
-    Listed {
-        paths: Vec<PathBuf>,
-        globbed: Vec<PathBuf>,
-    },
-    /// The members of the workspace that holds this directory.
-    Workspace(PathBuf),
 }
 
 /// The crates of a run.
@@ -76,16 +59,17 @@ pub(crate) struct Chosen {
 pub(crate) fn choose(
     selection: &Selection,
     follow: &[String],
-    exclude: &Exclude,
+    exclude: &FolderGlobs,
+    mut manifests: Manifests,
 ) -> Result<Chosen> {
     let none: &[PathBuf] = &[];
-    let (named, paths, globbed, workspace) = match selection {
-        Selection::Named(named) => (named.as_slice(), none, none, None),
-        Selection::Listed { paths, globbed } => (none, paths.as_slice(), globbed.as_slice(), None),
-        Selection::Workspace(start) => (none, none, none, Some(start)),
+    let (explicit, globbed, workspace) = match selection {
+        Selection::Named(paths) => (paths.as_slice(), none, None),
+        Selection::Listed { paths, globbed } => (paths.as_slice(), globbed.as_slice(), None),
+        Selection::Workspace(start) => (none, none, Some(start)),
     };
+    let named = matches!(selection, Selection::Named(_));
     // A standalone file never inherits the surrounding package's manifest.
-    let explicit = if named.is_empty() { paths } else { named };
     if let Some(file) = explicit.iter().find(|p| p.is_file() && !is_manifest(p)) {
         if explicit.len() > 1 || !globbed.is_empty() {
             bail!(
@@ -93,7 +77,7 @@ pub(crate) fn choose(
                 file.display()
             );
         }
-        let input = root::find(file)?;
+        let input = root::find(file, &mut manifests)?;
         let dir = manifest::normalize(&input.dir)?;
         return Ok(Chosen {
             base: dir.clone(),
@@ -109,11 +93,10 @@ pub(crate) fn choose(
     }
     let first = workspace
         .cloned()
-        .or_else(|| named.first().map(|p| crate_dir(p)))
-        .or_else(|| paths.first().map(|p| crate_dir(p)))
+        .or_else(|| explicit.first().map(|p| crate_dir(p)))
         .or_else(|| globbed.first().cloned())
         .unwrap_or_else(|| PathBuf::from("."));
-    let found = manifest::find_workspace(&first)?;
+    let found = manifests.workspace(&first)?;
     let base = match &found {
         Some(w) => w.root.clone(),
         None => manifest::normalize(&first)?,
@@ -129,32 +112,29 @@ pub(crate) fn choose(
             if filter.excludes(&dir) {
                 continue;
             }
-            if let Some(package) = optional(&dir, &mut notes)? {
+            if let Some(package) = optional(&dir, &mut notes, &mut manifests)? {
                 chosen.insert(package.dir.clone(), package);
             }
         }
     } else {
-        for path in named {
-            let package = package(root::find(&crate_dir(path))?)?;
-            chosen.insert(package.dir.clone(), package);
-        }
-        for path in paths {
-            let dir = manifest::normalize(&crate_dir(path))?;
-            if filter.excludes(&dir) {
+        for path in explicit {
+            let dir = crate_dir(path);
+            if !named && filter.excludes(&dir) {
                 notes.push(format!(
                     "{} is named as a crate and also excluded, so it is left out",
                     shown(&base, &dir)
                 ));
                 continue;
             }
-            let package = package(root::find(&crate_dir(path))?)?;
+            let input = root::find(&dir, &mut manifests)?;
+            let package = package(input, &mut manifests)?;
             chosen.insert(package.dir.clone(), package);
         }
         for dir in globbed {
             if filter.excludes(dir) {
                 continue;
             }
-            if let Some(package) = optional(dir, &mut notes)? {
+            if let Some(package) = optional(dir, &mut notes, &mut manifests)? {
                 chosen.insert(package.dir.clone(), package);
             }
         }
@@ -175,14 +155,14 @@ pub(crate) fn choose(
             if !follow.iter().any(|g| glob::matches(g, &rel)) || filter.excludes(&dir) {
                 continue;
             }
-            if let Some(mut package) = optional(&dir, &mut notes)? {
+            if let Some(mut package) = optional(&dir, &mut notes, &mut manifests)? {
                 package.followed = true;
                 queue.extend(package.deps.iter().map(|d| d.dir.clone()));
                 chosen.insert(package.dir.clone(), package);
             }
         }
     }
-    if named.is_empty() {
+    if !named {
         notes.extend(filter.unmatched());
     }
     notes.sort();
@@ -221,10 +201,9 @@ fn crate_dir(path: &Path) -> PathBuf {
 }
 
 /// Reads a crate's dependencies beside the targets already found.
-fn package(input: Input) -> Result<Package> {
+fn package(input: Input, manifests: &mut Manifests) -> Result<Package> {
     let dir = manifest::normalize(&input.dir)?;
-    let deps = dependencies(&dir)?;
-    let facts = manifest_facts::read(&dir)?;
+    let (facts, deps) = manifest_facts::package(&dir, manifests)?;
     Ok(Package {
         dir,
         input,
@@ -234,24 +213,18 @@ fn package(input: Input) -> Result<Package> {
     })
 }
 
-fn dependencies(dir: &Path) -> Result<Vec<Dep>> {
-    let path = dir.join("Cargo.toml");
-    if !path.is_file() {
-        return Ok(Vec::new());
-    }
-    let table = manifest::read(&path)?;
-    let workspace: Option<Workspace> = manifest::find_workspace(dir)?;
-    Ok(manifest::path_deps(dir, &table, workspace.as_ref()))
-}
-
 /// Reads a crate that the run pulled in, or notes why it is skipped when
 /// it has nothing to outline.
-fn optional(dir: &Path, notes: &mut Vec<String>) -> Result<Option<Package>> {
-    let targets = root::dir_targets(dir)?;
+fn optional(
+    dir: &Path,
+    notes: &mut Vec<String>,
+    manifests: &mut Manifests,
+) -> Result<Option<Package>> {
+    let targets = root::dir_targets(dir, manifests)?;
     if targets.is_empty() {
         notes.push(format!(
             "skipped {}: it has {}",
-            package_name(dir),
+            package_name(dir, manifests),
             empty_reason(dir)
         ));
         return Ok(None);
@@ -260,12 +233,14 @@ fn optional(dir: &Path, notes: &mut Vec<String>) -> Result<Option<Package>> {
         dir: dir.to_path_buf(),
         targets,
     };
-    package(input).map(Some)
+    package(input, manifests).map(Some)
 }
 
-fn package_name(dir: &Path) -> String {
-    manifest::read(&dir.join("Cargo.toml"))
+fn package_name(dir: &Path, manifests: &mut Manifests) -> String {
+    manifests
+        .load(dir)
         .ok()
+        .flatten()
         .and_then(|table| {
             let package = table.get("package")?.as_table()?;
             package

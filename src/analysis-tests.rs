@@ -12,9 +12,9 @@ use crate::analysis::{
     AnalysisRun, ItemId, ItemRef, PackageInfo, PathKind, TargetInfo, UseKind, inputs,
 };
 use crate::census::Context;
-use crate::config::Exclude;
-use crate::inputs::{Selection, choose};
-use crate::model::{Crate, Shape, ValueRef};
+use crate::config::{FolderGlobs, Selection};
+use crate::inputs::choose;
+use crate::model::{Crate, CrossRef, Reach, Shape, ValueRef};
 use crate::model_body::Role;
 use crate::root::TargetKind;
 use crate::{collect, modtree, pipeline, resolve, test_support};
@@ -59,7 +59,13 @@ pub(crate) fn packages(files: &[(&str, &str)], dirs: &[&str]) -> Fixture {
 }
 
 fn read(named: Vec<PathBuf>) -> (Vec<Crate>, Vec<TargetInfo>, Vec<PackageInfo>) {
-    let chosen = choose(&Selection::Named(named), &[], &Exclude::default()).unwrap();
+    let chosen = choose(
+        &Selection::Named(named),
+        &[],
+        &FolderGlobs::default(),
+        crate::manifest::Manifests::default(),
+    )
+    .unwrap();
     let listed = pipeline::targets(&chosen).unwrap();
     let mut krates = Vec::with_capacity(listed.len());
     for &(p, target) in &listed {
@@ -192,7 +198,7 @@ const BROKEN_VIEWS: &[(&str, Corrupt, &str)] = &[
 ];
 
 #[test]
-fn a_binary_reaches_its_own_library_without_changing_the_crates() {
+fn a_binary_uses_the_links_to_its_own_library_for_body_edges() {
     let fx = fixture(&[
         ("Cargo.toml", "[package]\nname = \"gauge\"\n"),
         (
@@ -207,12 +213,8 @@ fn a_binary_reaches_its_own_library_without_changing_the_crates() {
     let run = run(&fx);
     let kinds: Vec<TargetKind> = run.targets.iter().map(|t| t.kind).collect();
     assert_eq!(kinds, [TargetKind::Lib, TargetKind::Bin]);
-    assert!(run.targets[1].deps.is_empty(), "the crate map has no edge");
-    assert_eq!(
-        run.analysis_deps[1].get("gauge"),
-        Some(&0),
-        "analysis adds the library"
-    );
+    assert!(run.targets[0].deps.is_empty(), "no self dependency");
+    assert_eq!(run.targets[1].deps.get("gauge"), Some(&0));
     let main = item(&run, 1, "main");
     assert_edges(
         &run,
@@ -224,32 +226,72 @@ fn a_binary_reaches_its_own_library_without_changing_the_crates() {
         "main",
     );
     let body = run.body_of(main).expect("main has a body");
-    for call in &run.krates[1].bodies[body].facts.calls {
-        assert_eq!(
-            run.krates[1].refs[call.full_ref].foreign, None,
-            "link stays as it was"
-        );
-    }
+    let binary = &run.krates[1];
+    let calls = &binary.bodies[body].facts.calls;
     let measure = item(&run, 0, "measure");
+    let full = calls[1].full_ref;
+    assert_eq!(binary.refs[full].foreign.unwrap().krate, 0);
+    assert_eq!(run.item_of_ref(1, full), Some(measure));
     assert_eq!(
         run.observed(measure).targets,
         [1].into(),
         "the binary uses it"
     );
     let dial = item(&run, 0, "Dial");
-    let prefix = run.krates[1].bodies[body].facts.calls[0]
-        .prefix_ref
-        .unwrap();
-    assert_eq!(run.decl_of_ref(1, prefix), Some((0, 0)));
-    assert!(
-        run.cross[1].contains_key(&prefix),
-        "only analysis reaches it"
+    let prefix = calls[0].prefix_ref.unwrap();
+    assert_eq!(
+        binary.refs[prefix].foreign,
+        Some(CrossRef {
+            krate: 0,
+            reach: Reach::Decl(0),
+        })
     );
+    assert_eq!(run.decl_of_ref(1, prefix), Some((0, 0)));
     assert!(
         run.uses_of(dial)
             .iter()
             .any(|u| matches!(u.kind, UseKind::Qualifier(_)))
     );
+}
+
+#[test]
+fn an_explicit_dependency_can_take_the_sibling_library_name() {
+    let fx = packages(
+        &[
+            (
+                "gauge/Cargo.toml",
+                "[package]\nname = 'gauge'\n[lib]\nname = 'dial_lib'\n\
+                 [dependencies]\ndial-lib = { package = 'meter', path = '../meter' }\n",
+            ),
+            ("gauge/src/lib.rs", "pub struct Dial;\n"),
+            ("gauge/src/main.rs", "pub fn read(_: dial_lib::Dial) {}\n"),
+            ("meter/Cargo.toml", "[package]\nname = 'meter'\n"),
+            ("meter/src/lib.rs", "pub struct Dial;\n"),
+        ],
+        &["gauge", "meter"],
+    );
+    let run = run(&fx);
+    let stems: Vec<_> = run.targets.iter().map(|info| info.stem.as_str()).collect();
+    assert_eq!(stems, ["dial_lib", "gauge", "meter"]);
+    assert_eq!(run.targets[1].deps.get("dial_lib"), Some(&2));
+    assert_eq!(run.item_of_ref(1, 0), Some(item(&run, 2, "Dial")));
+    assert_eq!(run.crate_graph[1], [(2, 1)].into());
+}
+
+#[test]
+fn a_local_module_shadows_the_sibling_library_except_on_a_global_path() {
+    let fx = fixture(&[
+        MANIFEST,
+        ("src/lib.rs", "pub struct Dial;\n"),
+        (
+            "src/main.rs",
+            "mod t { pub struct Dial; }\nfn read(_: t::Dial, _: ::t::Dial) {}\n",
+        ),
+    ]);
+    let run = run(&fx);
+    assert_eq!(run.item_of_ref(1, 0), Some(item(&run, 1, "t::Dial")));
+    assert_eq!(run.krates[1].refs[0].foreign, None);
+    assert_eq!(run.item_of_ref(1, 1), Some(item(&run, 0, "Dial")));
 }
 
 #[test]

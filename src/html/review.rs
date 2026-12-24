@@ -7,6 +7,7 @@ use super::facade_page::Owner;
 use super::layout::{self, Line, Span, decl, items};
 use super::render_html::{Anchors, ApiIds, Page, attr, escape};
 use super::root_page::{self, Overview};
+use crate::access::ImplAccess;
 use crate::model::{
     Decl, DeclKind, Foreign, ItemKind, Loc, MemberKind, Meta, Note, Reach, Receiver, Shape, Sig,
     Text, Vis, name_order,
@@ -589,7 +590,7 @@ impl View<'_> {
             let traits = k
                 .impls
                 .iter()
-                .filter(|i| i.attached == Some(d))
+                .filter(|i| i.attached == Some(d) && i.access != Some(ImplAccess::PrivateType))
                 .filter_map(|i| i.trait_.as_ref())
                 .map(|base| text(&page, &base.text))
                 .collect::<Vec<_>>();
@@ -707,6 +708,7 @@ struct MemberRow<'a> {
     name: String,
     loc: Loc,
     meta: &'a Meta,
+    impl_header: Option<&'a str>,
     signature: String,
 }
 
@@ -728,6 +730,7 @@ fn members(
                 name: v.name.clone(),
                 loc: v.loc,
                 meta: &v.meta,
+                impl_header: None,
                 signature: lines(page, &decl::variant_entry(v, &k.refs).lines),
             });
         }
@@ -741,6 +744,7 @@ fn members(
                     name: i.to_string(),
                     loc: ty.loc,
                     meta: &f.meta,
+                    impl_header: None,
                     signature: format!("{i}: {value}"),
                 });
             } else {
@@ -753,6 +757,15 @@ fn members(
         }
     }
     for m in &ty.members {
+        let imp = m
+            .meta
+            .access
+            .as_ref()
+            .and_then(|s| s.impl_id)
+            .map(|i| &k.impls[i]);
+        if imp.is_some_and(|i| i.access != Some(ImplAccess::Public)) {
+            continue;
+        }
         if m.vis != Vis::Public && ty.kind != DeclKind::Trait {
             if let MemberKind::Field(t) = &m.kind {
                 private.entry(&m.meta.vis).or_default().push((
@@ -781,6 +794,9 @@ fn members(
             name: m.name.clone(),
             loc: m.loc,
             meta: &m.meta,
+            impl_header: imp
+                .filter(|i| i.unbounded_arity != Some(ty.arity))
+                .map(|i| i.header.as_str()),
             signature,
         });
     }
@@ -800,14 +816,22 @@ fn members(
     for (i, m) in items.iter().enumerate() {
         let id = format!("{}:{}.{}", x.id, i, m.name);
         member_ids.push(id.clone());
+        let mut description = summary(&m.meta.notes, page);
+        let header = m
+            .impl_header
+            .map_or_else(String::new, |h| format!("<code>{}</code>", escape(h)));
+        if !header.is_empty() {
+            let sep = if description.is_empty() { "" } else { "<br>" };
+            description = format!("{header}{sep}{description}");
+        }
         groups.entry(m.group).or_default().push(Row {
             name: m.name.clone(),
             id: id.clone(),
-            description: summary(&m.meta.notes, page),
+            description,
         });
         let _ = write!(
             details,
-            "<div class=\"detail\" id=\"{}\"><div class=\"heading\"><code class=\"signature\">{}</code>{}</div>",
+            "<div class=\"detail\" id=\"{}\">{header}<div class=\"heading\"><code class=\"signature\">{}</code>{}</div>",
             attr(&id),
             m.signature,
             source(owner, m.loc)

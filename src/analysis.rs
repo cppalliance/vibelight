@@ -21,13 +21,13 @@ use crate::census::{
 use crate::inputs::Chosen;
 use crate::manifest_facts::ManifestFacts;
 use crate::model::{
-    Crate, CrossRef, Decl, DeclId, DeclKind, FileId, Item, ItemKind, Loc, Member, MemberKind, Meta,
-    ModId, Module, Reach, RefId, Shape, ValueRef, Variant, Vis,
+    Crate, Decl, DeclId, DeclKind, FileId, Item, ItemKind, Loc, Member, MemberKind, Meta, ModId,
+    Module, Reach, RefId, Shape, ValueRef, Variant, Vis,
 };
 use crate::model_body::{Body, BodyId, BodyKind, Owner, Role};
 use crate::root::{Target, TargetKind};
 use crate::source::SourceFile;
-use crate::{attach, modtree, module_graph, resolve, spellings, surface};
+use crate::{attach, modtree, module_graph, spellings, surface};
 
 /// For each file of a crate, the modules it holds with their bytes, by
 /// ascending start.
@@ -198,8 +198,7 @@ struct Qualified<'a> {
     /// The module-level items by name, for `crate::`, `self::`, and
     /// `super::`.
     names: BTreeMap<&'a str, Vec<ItemId>>,
-    /// The targets each target's code can name: itself and its analysis
-    /// dependencies.
+    /// The targets each target's code can name, itself and its dependencies.
     reach: Vec<BTreeSet<usize>>,
     /// The library target of each package, whose `reach` its tests, benches,
     /// and examples share.
@@ -216,9 +215,9 @@ impl<'a> Qualified<'a> {
                 .map(|p| library_of(run.targets, p))
                 .collect(),
         };
-        for t in 0..run.targets.len() {
+        for (t, info) in run.targets.iter().enumerate() {
             index.target(run, t);
-            let mut reach: BTreeSet<usize> = run.analysis_deps[t].values().copied().collect();
+            let mut reach: BTreeSet<usize> = info.deps.values().copied().collect();
             reach.insert(t);
             index.reach.push(reach);
         }
@@ -347,12 +346,6 @@ pub(crate) struct AnalysisRun<'a> {
     pub(crate) krates: &'a [Crate],
     pub(crate) targets: &'a [TargetInfo],
     pub(crate) packages: &'a [PackageInfo],
-    /// Each target's dependency map for analysis: its own, and for a
-    /// binary also its package's library.
-    pub(crate) analysis_deps: Vec<BTreeMap<String, usize>>,
-    /// For each target, what that map reaches for each reference that
-    /// nothing reached before.
-    pub(crate) cross: Vec<BTreeMap<RefId, CrossRef>>,
     /// For each target and impl, the declaration the impl belongs to.
     pub(crate) attached: Vec<Vec<Option<DeclId>>>,
     /// For each target and declaration, the impls that belong to it.
@@ -403,8 +396,6 @@ impl<'a> AnalysisRun<'a> {
         packages: &'a [PackageInfo],
         boilerplate: &[String],
     ) -> AnalysisRun<'a> {
-        let analysis_deps = augmented(targets);
-        let cross = cross(krates, &analysis_deps);
         let attached: Vec<Vec<Option<DeclId>>> = krates.iter().map(attach::owners).collect();
         let impls_of = krates
             .iter()
@@ -438,8 +429,6 @@ impl<'a> AnalysisRun<'a> {
             krates,
             targets,
             packages,
-            analysis_deps,
-            cross,
             attached,
             impls_of,
             body_items,
@@ -666,6 +655,19 @@ impl<'a> AnalysisRun<'a> {
         innermost(self.scopes.get(t)?.get(file)?, offset)
     }
 
+    /// Returns the module an item belongs to. A module is its own home.
+    /// Members and variants follow their declaration, including members
+    /// written in an impl in another module.
+    pub(crate) fn home(&self, item: ItemId) -> ModId {
+        let krate = &self.krates[item.target];
+        match item.item {
+            ItemRef::Module(m) => m,
+            ItemRef::Decl(d) | ItemRef::Own(d, _) | ItemRef::Variant(d, _) => krate.decls[d].module,
+            ItemRef::Value(at) => at.module,
+            ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => self.impl_home(item.target, i),
+        }
+    }
+
     /// Returns the module of impl `i` of target `t`: its declaration's, or the
     /// one it is written in for an impl of no declaration of the run.
     pub(crate) fn impl_home(&self, t: usize, i: usize) -> ModId {
@@ -814,9 +816,8 @@ impl<'a> AnalysisRun<'a> {
             .map(|k| ItemRef::Variant(d, k))
     }
 
-    /// Returns the item a reference of target `t` reaches: a declaration or
-    /// value of its own crate, or of another crate through `link` or the
-    /// analysis map.
+    /// Returns the declaration or value a reference of target `t` reaches
+    /// in its own crate or through `link`.
     pub(crate) fn item_of_ref(&self, t: usize, r: RefId) -> Option<ItemId> {
         let reference = self.krates.get(t)?.refs.get(r)?;
         if let Some(d) = reference.decl() {
@@ -828,9 +829,7 @@ impl<'a> AnalysisRun<'a> {
                 item: ItemRef::Value(at),
             });
         }
-        let cross = reference
-            .foreign
-            .or_else(|| self.cross[t].get(&r).copied())?;
+        let cross = reference.foreign?;
         let item = match cross.reach {
             Reach::Decl(d) => ItemRef::Decl(d),
             Reach::Value(at) => ItemRef::Value(at),
@@ -1026,8 +1025,6 @@ impl<'a> AnalysisRun<'a> {
         let n = self.krates.len();
         let lens = [
             self.targets.len(),
-            self.analysis_deps.len(),
-            self.cross.len(),
             self.attached.len(),
             self.impls_of.len(),
             self.body_items.len(),
@@ -1055,26 +1052,19 @@ impl<'a> AnalysisRun<'a> {
                     info.stem
                 ));
             }
-            for (name, &lib) in &self.analysis_deps[t] {
-                let library = lib != t
-                    && self
-                        .targets
-                        .get(lib)
-                        .is_some_and(|l| l.kind == TargetKind::Lib);
-                let own = info.deps.get(name) == Some(&lib);
-                let sibling = info.kind == TargetKind::Bin
-                    && self
-                        .targets
-                        .get(lib)
-                        .is_some_and(|l| l.package == info.package && l.crate_name == *name);
-                if !library || !(own || sibling) {
+            for (name, &lib) in &info.deps {
+                let allowed = self.targets.get(lib).is_some_and(|target| {
+                    target.kind == TargetKind::Lib
+                        && (target.package != info.package
+                            || (info.kind == TargetKind::Bin && target.crate_name == *name))
+                });
+                if !allowed {
                     return Err(format!("target {} may not name {name}", info.stem));
                 }
             }
-            let kept = info
-                .deps
-                .keys()
-                .all(|name| self.analysis_deps[t].contains_key(name));
+            let kept = info.kind != TargetKind::Bin
+                || library_of(self.targets, info.package)
+                    .is_none_or(|lib| info.deps.contains_key(&self.targets[lib].crate_name));
             let loaded = info.files.iter().all(|extra| {
                 extra.context == Context::Test && self.krates[t].test_files.contains(&extra.rel)
             });
@@ -1330,16 +1320,19 @@ impl<'a> AnalysisRun<'a> {
                     }
                 }
             }
-            for (&r, cross) in &self.cross[t] {
-                let open = krate.refs.get(r).is_some_and(|r| {
-                    r.decl().is_none() && r.value().is_none() && r.foreign.is_none()
-                });
+            for (r, reference) in krate.refs.iter().enumerate() {
+                let Some(cross) = reference.foreign else {
+                    continue;
+                };
+                let library = cross.krate != t
+                    && self
+                        .targets
+                        .get(cross.krate)
+                        .is_some_and(|target| target.kind == TargetKind::Lib);
                 let reached = self
                     .item_of_ref(t, r)
-                    .is_some_and(|item| self.name(item).is_some());
-                let decl =
-                    self.decl_of_ref(t, r).is_some() == matches!(cross.reach, Reach::Decl(_));
-                if !open || !reached || !decl || cross.krate == t {
+                    .is_some_and(|item| item.target == cross.krate && self.name(item).is_some());
+                if !library || !reached {
                     return Err(format!("reference {r} of {} crosses wrongly", krate.name));
                 }
             }
@@ -1876,44 +1869,6 @@ fn summaries(krate: &Crate) -> BTreeMap<ItemRef, String> {
     decls
         .chain(values)
         .filter_map(|(item, doc)| Some((item, summary(doc.as_deref()?)?)))
-        .collect()
-}
-
-/// Returns each target's dependency map for analysis: the map name
-/// resolution used, and for a binary also its package's library, under the
-/// library's crate name unless the map already holds that name.
-fn augmented(targets: &[TargetInfo]) -> Vec<BTreeMap<String, usize>> {
-    targets
-        .iter()
-        .map(|info| {
-            let mut deps = info.deps.clone();
-            let lib = library_of(targets, info.package);
-            if let (TargetKind::Bin, Some(lib)) = (info.kind, lib) {
-                deps.entry(targets[lib].crate_name.clone()).or_insert(lib);
-            }
-            deps
-        })
-        .collect()
-}
-
-/// Returns, for each crate, the item in another crate that each reference
-/// reaches through `deps`, kept only for a reference that reaches nothing
-/// in its own crate or through `link`.
-fn cross(krates: &[Crate], deps: &[BTreeMap<String, usize>]) -> Vec<BTreeMap<RefId, CrossRef>> {
-    resolve::cross_refs(krates, deps)
-        .into_iter()
-        .zip(krates)
-        .map(|(found, krate)| {
-            found
-                .into_iter()
-                .zip(&krate.refs)
-                .enumerate()
-                .filter(|(_, (_, r))| {
-                    r.decl().is_none() && r.value().is_none() && r.foreign.is_none()
-                })
-                .filter_map(|(r, (cross, _))| Some((r, cross?)))
-                .collect()
-        })
         .collect()
 }
 

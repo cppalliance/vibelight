@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf, absolute};
 
 use anyhow::{Context, Result, bail};
-use toml::Value;
+use toml::{Table, Value};
 
-use crate::manifest;
+use crate::manifest::Manifests;
 
 /// One outline to write: a library, a binary, or a single file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub(crate) struct Input {
 /// # Errors
 /// Returns an error when the path is unreadable, is neither a directory nor a
 /// `.rs` file, holds a workspace-only manifest, or has no targets.
-pub(crate) fn find(path: &Path) -> Result<Input> {
+pub(crate) fn find(path: &Path, manifests: &mut Manifests) -> Result<Input> {
     let meta = fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
     if meta.is_file() {
         if path.file_name().is_some_and(|n| n == "Cargo.toml") {
@@ -59,11 +59,11 @@ pub(crate) fn find(path: &Path) -> Result<Input> {
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            return find(dir);
+            return find(dir, manifests);
         }
         return single_file(path);
     }
-    let targets = dir_targets(path)?;
+    let targets = dir_targets(path, manifests)?;
     if targets.is_empty() {
         bail!(
             "{} is not a crate: it has no library or binary target",
@@ -82,10 +82,9 @@ pub(crate) fn find(path: &Path) -> Result<Input> {
 /// # Errors
 /// Returns an error when the manifest is unreadable, holds no package, or
 /// is a workspace-only manifest.
-pub(crate) fn dir_targets(dir: &Path) -> Result<Vec<Target>> {
-    let manifest = dir.join("Cargo.toml");
-    let mut targets = if manifest.is_file() {
-        from_manifest(dir, &manifest)?
+pub(crate) fn dir_targets(dir: &Path, manifests: &mut Manifests) -> Result<Vec<Target>> {
+    let mut targets = if let Some(table) = manifests.load(dir)? {
+        from_manifest(dir, &table)?
     } else {
         without_manifest(dir)?
     };
@@ -124,8 +123,8 @@ fn single_file(path: &Path) -> Result<Input> {
     })
 }
 
-fn from_manifest(dir: &Path, manifest: &Path) -> Result<Vec<Target>> {
-    let table = manifest::read(manifest)?;
+fn from_manifest(dir: &Path, table: &Table) -> Result<Vec<Target>> {
+    let manifest = dir.join("Cargo.toml");
     let Some(package) = table.get("package").and_then(Value::as_table) else {
         if table.contains_key("workspace") {
             bail!(
@@ -288,6 +287,10 @@ fn slashes(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn find(path: &Path) -> Result<Input> {
+        super::find(path, &mut Manifests::default())
+    }
 
     fn write(dir: &Path, rel: &str, text: &str) {
         let path = dir.join(rel);

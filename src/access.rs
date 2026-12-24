@@ -20,6 +20,8 @@ pub(crate) struct Stamp {
     /// The access in effect spelled from the node's own module, when it is
     /// less than the written visibility gives.
     pub(crate) reaches: Option<String>,
+    /// Which inherent impl supplied this member, even after attachment.
+    pub(crate) impl_id: Option<usize>,
 }
 
 impl Stamp {
@@ -36,8 +38,8 @@ pub(crate) struct Stamps {
     decls: Vec<Stamp>,
     /// Each declaration's own members: fields and trait items.
     members: Vec<Vec<Stamp>>,
-    /// Each impl's inherent members.
-    impls: Vec<Vec<Stamp>>,
+    /// Each impl's access and the stamps of its inherent members.
+    impls: Vec<(ImplAccess, Vec<Stamp>)>,
     /// Each module's items.
     items: Vec<Vec<Stamp>>,
 }
@@ -54,6 +56,7 @@ fn stamp(krate: &Crate, vis: Vis, m: ModId, eff: Access) -> Stamp {
         rank,
         eff,
         reaches: (eff != given).then(|| spell(krate, eff, m).into_owned()),
+        impl_id: None,
     }
 }
 
@@ -83,12 +86,16 @@ pub(crate) fn stamps(run: &AnalysisRun<'_>, t: usize) -> Stamps {
         .collect();
     let impls = (krate.impls.iter().enumerate())
         .map(|(i, imp)| {
-            (imp.members.iter().enumerate())
+            let members = (imp.members.iter().enumerate())
                 .map(|(k, member)| {
                     let reach = eff(ItemRef::Inherent(i, k));
-                    stamp(krate, member.vis, imp.module, reach)
+                    Stamp {
+                        impl_id: Some(i),
+                        ..stamp(krate, member.vis, imp.module, reach)
+                    }
                 })
-                .collect()
+                .collect();
+            (run.impl_access(t, i), members)
         })
         .collect();
     let items = (krate.modules.iter().enumerate())
@@ -122,7 +129,8 @@ pub(crate) fn apply_stamps(krate: &mut Crate, stamps: Stamps) {
             member.meta.access = Some(stamp);
         }
     }
-    for (imp, members) in krate.impls.iter_mut().zip(stamps.impls) {
+    for (imp, (access, members)) in krate.impls.iter_mut().zip(stamps.impls) {
+        imp.access = Some(access);
         for (member, stamp) in imp.members.iter_mut().zip(members) {
             member.meta.access = Some(stamp);
         }
@@ -142,6 +150,15 @@ pub(crate) enum Access {
     World,
     /// Inside a module and the modules below it.
     Within(ModId),
+}
+
+/// The public report can label a private trait implemented by a public
+/// type, but an impl for an inaccessible specialization never applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImplAccess {
+    Public,
+    PrivateTrait,
+    PrivateType,
 }
 
 /// How far each node of one crate can be named from: the widest access
@@ -274,6 +291,31 @@ pub(crate) fn reexported(krate: &Crate, m: ModId, text: &Text) -> Option<ItemRef
 }
 
 impl AnalysisRun<'_> {
+    /// Check the resolved self type and trait, including their arguments.
+    /// `Wrapper<Hidden>` can have a public owner, and `&Hidden` no owner.
+    pub(crate) fn impl_access(&self, target: usize, i: usize) -> ImplAccess {
+        let public = |id| self.access_of(id) == Some(Access::World);
+        if self.attached[target][i].is_some_and(|d| !public(ItemId::decl(target, d))) {
+            return ImplAccess::PrivateType;
+        }
+        let imp = &self.krates[target].impls[i];
+        let trait_ref = imp.trait_.as_ref().and_then(|base| base.path_ref);
+        let refs = imp
+            .self_text
+            .refs()
+            .chain(imp.trait_.iter().flat_map(|base| base.text.refs()));
+        let mut access = ImplAccess::Public;
+        for r in refs {
+            if self.item_of_ref(target, r).is_some_and(|id| !public(id)) {
+                if Some(r) != trait_ref {
+                    return ImplAccess::PrivateType;
+                }
+                access = ImplAccess::PrivateTrait;
+            }
+        }
+        access
+    }
+
     /// Returns how far an item can be named from: a module's, a
     /// declaration's, or a module value's access, a variant's or a trait
     /// item's declaration's, and a field's or an impl member's access

@@ -104,9 +104,17 @@ pub(crate) fn html_paragraph(stamp: &str) -> String {
 
 /// Tells whether a line is a stamp line in either format.
 pub(crate) fn is_line(line: &str) -> bool {
-    (line.starts_with("*Updated ") && line.ends_with('*'))
-        || (line.starts_with("<!-- Updated ") && line.ends_with(" -->"))
-        || line.starts_with("<p class=\"stamp\">Updated ")
+    let time = if let Some(rest) = line.strip_prefix("*Updated ") {
+        rest.strip_suffix('*')
+    } else if let Some(rest) = line.strip_prefix("<!-- Updated ") {
+        rest.strip_suffix(" -->")
+    } else {
+        line.strip_prefix("<p class=\"stamp\">Updated <time datetime=\"")
+            .and_then(|rest| rest.strip_suffix("</time></p>"))
+            .and_then(|rest| rest.split_once("\">"))
+            .and_then(|(datetime, text)| (datetime == text).then_some(text))
+    };
+    time.is_some_and(|s| is_time(s.as_bytes()))
 }
 
 /// Replaces every time in every stamp line with the placeholder, which has
@@ -173,6 +181,22 @@ mod tests {
             let error = parse(bad).unwrap_err().to_string();
             assert!(error.contains("whole number of seconds"), "{error}");
             assert!(error.contains(&format!("`{bad}`")), "{error}");
+        }
+    }
+
+    #[test]
+    fn stamps_require_the_complete_envelope_and_timestamp() {
+        let stamp = "2026-01-01T00:00:00Z";
+        for line in [
+            markdown("2026-01-01T00:00:0xZ"),
+            markdown(&format!("{stamp} by hand")),
+            html_comment("yesterday"),
+            html_comment(&format!(" {stamp}")),
+            format!("{} ", html_paragraph(stamp)),
+            html_paragraph(stamp).replacen(stamp, PLACEHOLDER, 1),
+        ] {
+            assert!(!is_line(&line), "{line}");
+            assert_eq!(mask(&line), line);
         }
     }
 

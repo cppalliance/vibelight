@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use crate::access::Stamp;
+use crate::access::{ImplAccess, Stamp};
 use crate::model_body::{AttrPath, Body};
 pub(crate) use crate::model_body::{BodyName, BodyOwner};
 use crate::source::{self, SourceFile};
@@ -501,6 +501,8 @@ pub(crate) struct Decl {
     /// The definition's line.
     pub(crate) loc: Loc,
     pub(crate) generics: Text,
+    /// Number of declared parameters, including those with defaults.
+    pub(crate) arity: usize,
     pub(crate) where_clause: Option<Where>,
     pub(crate) shape: Shape,
     /// Fields, trait items, and the members of attached inherent impls.
@@ -793,6 +795,11 @@ pub(crate) struct Impl {
     pub(crate) module: ModId,
     /// The header as written, from `unsafe` or `impl` to the brace.
     pub(crate) header: String,
+    /// Number of parameters passed through unbounded and unchanged, or
+    /// `None` if the impl specializes an argument or adds a constraint.
+    pub(crate) unbounded_arity: Option<usize>,
+    /// Whether the impl is public, stamped before attachment.
+    pub(crate) access: Option<ImplAccess>,
     /// The self type as written.
     pub(crate) self_text: Text,
     /// The self type's path when it is a plain path, generic arguments

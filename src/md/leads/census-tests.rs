@@ -8,8 +8,8 @@ use std::fs;
 use crate::analysis::tests::MANIFEST;
 use crate::analysis::{AnalysisRun, inputs};
 use crate::collect;
-use crate::config::Exclude;
-use crate::inputs::{Selection, choose};
+use crate::config::{FolderGlobs, Selection};
+use crate::inputs::choose;
 use crate::md::leads::census::keeps_dead;
 use crate::md::leads::tests::{finds, finds_in, found, lib, with_leads};
 use crate::md::leads::{self, Mode};
@@ -385,7 +385,13 @@ fn run_leads(files: &[(&str, &str)], dirs: &[&str], id: &str) -> Vec<String> {
         fs::write(path, text).unwrap();
     }
     let named = dirs.iter().map(|dir| tmp.path().join(dir)).collect();
-    let chosen = choose(&Selection::Named(named), &[], &Exclude::default()).unwrap();
+    let chosen = choose(
+        &Selection::Named(named),
+        &[],
+        &FolderGlobs::default(),
+        crate::manifest::Manifests::default(),
+    )
+    .unwrap();
     let listed = pipeline::targets(&chosen).unwrap();
     let mut krates = Vec::new();
     for &(p, target) in &listed {

@@ -7,8 +7,8 @@
 use std::fs;
 use std::path::Path;
 
-use crate::analysis::AnalysisRun;
 use crate::analysis::tests::{MANIFEST, fixture, run, run_with};
+use crate::analysis::{AnalysisRun, ItemId, ItemRef};
 use crate::md::leads::{self, Lead, Mode, SUMMARY_ABOVE, Subject, Summary};
 
 /// Shows a lead's subjects joined by `, `, each as its path below its
@@ -124,6 +124,29 @@ const SAMPLE: &str = "pub struct Config { pub verbose: Option<bool>, pub status:
     pub fn checksum_bytes(data: &[u8], seed: u32) -> u32 { seed }\n\
     #[allow(dead_code)]\n\
     fn legacy_reset_for_test(_unused: u8) {}\n";
+
+#[test]
+fn only_a_module_subject_moves_from_its_home_to_its_parent() {
+    let fx = fixture(&[
+        MANIFEST,
+        (
+            "src/lib.rs",
+            "mod gauge { pub struct Dial; }\nimpl gauge::Dial { pub fn read(&self) {} }\n",
+        ),
+    ]);
+    let run = run(&fx);
+    let at = |item| ItemId { target: 0, item };
+    let gauge = run.krates[0].decls[0].module;
+    let module = at(ItemRef::Module(gauge));
+    assert_ne!(gauge, 0);
+    assert_eq!(run.home(module), gauge);
+    assert_eq!(leads::module_of(&run, module), 0);
+    assert_eq!(leads::module_of(&run, at(ItemRef::Module(0))), 0);
+    for item in [at(ItemRef::Decl(0)), at(ItemRef::Inherent(0, 0))] {
+        assert_eq!(run.home(item), gauge);
+        assert_eq!(leads::module_of(&run, item), gauge);
+    }
+}
 
 #[test]
 fn more_than_five_leads_of_one_id_in_one_module_become_one_summary() {

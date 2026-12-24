@@ -95,8 +95,13 @@ fn ticks(text: &str, min: usize) -> String {
     "`".repeat(width)
 }
 
+/// Link to an outline in the same directory, before any module fragment.
+pub(crate) fn outline_url(stem: &str) -> String {
+    crate::source_links::encode_component(stem) + ".md"
+}
+
 /// `CommonMark` strips one space on either side of a padded code span.
-pub(super) fn code(text: &str) -> String {
+pub(crate) fn code(text: &str) -> String {
     if text.is_empty() {
         return "`\"\"`".to_owned();
     }

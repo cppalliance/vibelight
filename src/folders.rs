@@ -112,6 +112,37 @@ fn changed(path: &Path, text: &str) -> bool {
     stamp::mask(&String::from_utf8_lossy(&bytes).replace("\r\n", "\n")) != stamp::mask(text)
 }
 
+/// A target name from a manifest must keep the outline directly inside
+/// the Markdown directory. Reject Windows separators and drive prefixes
+/// on every platform, even where they would count as ordinary text.
+pub(crate) fn valid_stem(stem: &str) -> bool {
+    if Path::new(stem).file_name() != Some(stem.as_ref())
+        || stem.contains(['\\', ':'])
+        || stem.chars().any(char::is_control)
+    {
+        return false;
+    }
+    if cfg!(windows) {
+        // Appending an extension does not turn a device name into a file.
+        let device = stem
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(' ')
+            .to_ascii_uppercase();
+        let numbered = device
+            .strip_prefix("COM")
+            .or_else(|| device.strip_prefix("LPT"));
+        return !stem.contains(['<', '>', '"', '|', '?', '*'])
+            && !matches!(
+                device.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            )
+            && !numbered.is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n));
+    }
+    true
+}
+
 /// Compare output names the same way during planning and cleanup. On a
 /// case-insensitive volume a write to `cat.md` can leave the name `Cat.md`
 /// in the directory listing from the previous run.
@@ -156,13 +187,12 @@ fn is_outline(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
     };
-    let mut reader = BufReader::new(file);
     let mut head: [String; 3] = array::from_fn(|_| String::new());
-    for line in &mut head {
-        if reader.read_line(line).is_err() {
+    for (slot, line) in head.iter_mut().zip(BufReader::new(file).lines()) {
+        let Ok(line) = line else {
             return false;
-        }
-        line.truncate(line.trim_end().len());
+        };
+        *slot = line;
     }
     let stamped = stamp::is_line(&head[0]);
     match path.extension().and_then(|ext| ext.to_str()) {
@@ -198,6 +228,34 @@ fn is_anchor(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_stems_are_single_file_names() {
+        for name in [
+            "index.lib",
+            "a #1 (test) [x] 20%",
+            "café",
+            "com10",
+            ".hidden",
+        ] {
+            assert!(valid_stem(name), "{name:?}");
+        }
+        for name in [
+            "a\0b",
+            "C:target",
+            r"C:\target",
+            "target:stream",
+            "a/./b",
+            "a/.",
+        ] {
+            assert!(!valid_stem(name), "{name:?}");
+        }
+        if cfg!(windows) {
+            for name in ["aux", "NUL.txt", "COM1", "lpt²", "bad?name"] {
+                assert!(!valid_stem(name), "{name:?}");
+            }
+        }
+    }
 
     #[test]
     fn crlf_on_disk_and_another_stamp_count_as_the_same() {

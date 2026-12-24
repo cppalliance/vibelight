@@ -1,19 +1,37 @@
 //! Reads what a run needs from Cargo manifests: the members of a workspace
 //! and the path dependencies of each crate.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf, absolute};
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use toml::{Table, Value};
 
 use crate::glob;
-use crate::manifest_facts::DepKind;
+
+/// The table a dependency entry is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum DepKind {
+    Normal,
+    Dev,
+    Build,
+}
+
+impl DepKind {
+    /// Returns the table a manifest writes for the kind: its first spelling
+    /// in `DEP_TABLES`, the hyphen one.
+    pub(crate) fn table(self) -> &'static str {
+        (DEP_TABLES.iter())
+            .find_map(|&(name, kind)| (kind == self).then_some(name))
+            .unwrap_or_default()
+    }
+}
 
 /// The dependency tables and the kind each holds: the hyphen name of each
 /// kind first, then the underscore spelling Cargo still reads.
-pub(crate) const DEP_TABLES: [(&str, DepKind); 5] = [
+const DEP_TABLES: [(&str, DepKind); 5] = [
     ("dependencies", DepKind::Normal),
     ("dev-dependencies", DepKind::Dev),
     ("dev_dependencies", DepKind::Dev),
@@ -33,18 +51,59 @@ pub(crate) struct Dep {
     pub(crate) dir: PathBuf,
 }
 
-/// A workspace root manifest.
-#[derive(Clone, Debug, Default)]
+/// The manifests of one selection. Discovery, path traversal and census
+/// must all see the same contents, including a workspace shared by members.
+/// The parsed tables can be dropped as soon as selection finishes.
+#[derive(Default)]
+pub(crate) struct Manifests {
+    tables: BTreeMap<PathBuf, Rc<Table>>,
+}
+
+/// The nearest ancestor with a `[workspace]` table.
 pub(crate) struct Workspace {
-    /// The directory of the root manifest, absolute and normalized.
     pub(crate) root: PathBuf,
-    pub(crate) members: Vec<String>,
-    pub(crate) exclude: Vec<String>,
-    /// True when the root manifest is also a package, which makes the root
-    /// a member.
-    pub(crate) package: bool,
-    /// The `[workspace.dependencies]` entries that have a path.
-    pub(crate) deps: Vec<Dep>,
+    manifest: Rc<Table>,
+}
+
+impl Workspace {
+    pub(crate) fn settings(&self) -> &Table {
+        self.manifest["workspace"]
+            .as_table()
+            .expect("workspace checked at discovery")
+    }
+}
+
+impl Manifests {
+    pub(crate) fn load(&mut self, dir: &Path) -> Result<Option<Rc<Table>>> {
+        let dir = normalize(dir)?;
+        if let Some(table) = self.tables.get(&dir) {
+            return Ok(Some(Rc::clone(table)));
+        }
+        let path = dir.join("Cargo.toml");
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let table = Rc::new(read(&path)?);
+        self.tables.insert(dir, Rc::clone(&table));
+        Ok(Some(table))
+    }
+
+    /// Ignore unreadable ancestors. An unrelated manifest above a valid
+    /// package must never prevent that package from being outlined.
+    pub(crate) fn workspace(&mut self, dir: &Path) -> Result<Option<Workspace>> {
+        for root in normalize(dir)?.ancestors() {
+            let Ok(Some(manifest)) = self.load(root) else {
+                continue;
+            };
+            if manifest.get("workspace").is_some_and(Value::is_table) {
+                return Ok(Some(Workspace {
+                    root: root.to_path_buf(),
+                    manifest,
+                }));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Reads and parses one manifest.
@@ -111,52 +170,6 @@ pub(crate) fn crate_dirs(dir: &Path, pattern: &str) -> Vec<PathBuf> {
     found.into_iter().collect()
 }
 
-/// Finds the workspace that holds `dir`: the first manifest with a
-/// `[workspace]` table at `dir` or above it. A manifest that cannot be read
-/// or parsed is passed over, so an unrelated file above a crate never stops
-/// a run.
-pub(crate) fn find_workspace(dir: &Path) -> Result<Option<Workspace>> {
-    let Some((root, table)) = find_workspace_manifest(dir)? else {
-        return Ok(None);
-    };
-    let Some(workspace) = table.get("workspace").and_then(Value::as_table) else {
-        return Ok(None);
-    };
-    Ok(Some(Workspace {
-        members: strings(workspace.get("members")),
-        exclude: strings(workspace.get("exclude")),
-        package: table.contains_key("package"),
-        deps: workspace
-            .get("dependencies")
-            .and_then(Value::as_table)
-            .map(|deps| shared_deps(&root, deps))
-            .unwrap_or_default(),
-        root,
-    }))
-}
-
-/// Reads the workspace manifest table that holds `dir`, if any.
-pub(crate) fn workspace_manifest(dir: &Path) -> Result<Option<Table>> {
-    Ok(find_workspace_manifest(dir)?.map(|(_, table)| table))
-}
-
-fn find_workspace_manifest(dir: &Path) -> Result<Option<(PathBuf, Table)>> {
-    let start = normalize(dir)?;
-    for root in start.ancestors() {
-        let path = root.join("Cargo.toml");
-        if !path.is_file() {
-            continue;
-        }
-        let Ok(table) = read(&path) else {
-            continue;
-        };
-        if table.get("workspace").and_then(Value::as_table).is_some() {
-            return Ok(Some((root.to_path_buf(), table)));
-        }
-    }
-    Ok(None)
-}
-
 pub(crate) fn strings(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
@@ -170,35 +183,20 @@ pub(crate) fn strings(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn shared_deps(root: &Path, deps: &Table) -> Vec<Dep> {
-    deps.iter()
-        .filter_map(|(key, value)| {
-            let entry = value.as_table()?;
-            let path = entry.get("path").and_then(Value::as_str)?;
-            Some(Dep {
-                key: key.clone(),
-                renamed: entry.contains_key("package"),
-                dir: join(root, path),
-            })
-        })
-        .collect()
-}
-
 /// Returns the member directories, sorted: each member written as a plain
 /// path, and each directory a glob member matches that holds a
 /// `Cargo.toml`, unless it lies in an excluded directory. The root is a
 /// member when it is also a package.
 pub(crate) fn members(workspace: &Workspace) -> Vec<PathBuf> {
-    let excluded: Vec<PathBuf> = workspace
-        .exclude
+    let excluded: Vec<PathBuf> = strings(workspace.settings().get("exclude"))
         .iter()
         .map(|e| join(&workspace.root, e))
         .collect();
     let mut found = BTreeSet::new();
-    if workspace.package {
+    if workspace.manifest.contains_key("package") {
         found.insert(workspace.root.clone());
     }
-    for member in &workspace.members {
+    for member in &strings(workspace.settings().get("members")) {
         if !glob::is_glob(member) {
             found.insert(join(&workspace.root, member));
             continue;
@@ -250,59 +248,83 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Returns the path dependencies a manifest names in `[dependencies]` and
-/// `[build-dependencies]`, and in the same tables under every `[target.*]`,
-/// sorted. A `workspace = true` entry takes its path from the workspace.
-/// Dev-dependencies never count.
-pub(crate) fn path_deps(dir: &Path, table: &Table, workspace: Option<&Workspace>) -> Vec<Dep> {
-    deps_in(dir, table, workspace, &[DepKind::Normal, DepKind::Build])
+/// One declaration as written, with inheritance resolved at its source.
+/// A version string has no local table but still belongs in the census.
+pub(crate) struct Dependency<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) kind: DepKind,
+    pub(crate) target: Option<&'a str>,
+    pub(crate) local: Option<&'a Table>,
+    pub(crate) inherited: Option<&'a Table>,
+    pub(crate) path: Option<Dep>,
 }
 
-/// Returns the path dependencies a manifest names in the tables of the
-/// `kinds`, each under every spelling Cargo reads, such as
-/// `dev_dependencies`, and in the same tables under every `[target.*]`,
-/// sorted.
-pub(crate) fn deps_in(
+/// Visit package dependencies first, then target-specific declarations.
+/// Retain both spellings so each consumer can apply its own duplicate rule.
+pub(crate) fn dependencies<'a>(
     dir: &Path,
-    table: &Table,
-    workspace: Option<&Workspace>,
-    kinds: &[DepKind],
-) -> Vec<Dep> {
-    let mut holders = vec![table];
-    if let Some(targets) = table.get("target").and_then(Value::as_table) {
-        holders.extend(targets.values().filter_map(Value::as_table));
-    }
-    let mut deps = BTreeSet::new();
-    for holder in holders {
-        for &(name, kind) in &DEP_TABLES {
-            if !kinds.contains(&kind) {
-                continue;
-            }
-            let Some(entries) = holder.get(name).and_then(Value::as_table) else {
+    table: &'a Table,
+    workspace: Option<&'a Workspace>,
+) -> Vec<Dependency<'a>> {
+    let shared = workspace
+        .and_then(|w| w.settings().get("dependencies"))
+        .and_then(Value::as_table);
+    let targets = table
+        .get("target")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter_map(|(target, value)| Some((Some(target.as_str()), value.as_table()?)));
+    let mut found = Vec::new();
+    for (target, holder) in std::iter::once((None, table)).chain(targets) {
+        for (key, kind) in DEP_TABLES {
+            let Some(entries) = holder.get(key).and_then(Value::as_table) else {
                 continue;
             };
-            for (key, value) in entries {
-                let Some(entry) = value.as_table() else {
-                    continue;
-                };
-                let found = if entry.get("workspace").and_then(Value::as_bool) == Some(true) {
-                    workspace
-                        .and_then(|w| w.deps.iter().find(|d| d.key == *key))
-                        .cloned()
+            for (name, value) in entries {
+                let local = value.as_table();
+                let inherits = local
+                    .and_then(|t| t.get("workspace"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                let inherited = shared
+                    .filter(|_| inherits)
+                    .and_then(|s| s.get(name))
+                    .and_then(Value::as_table);
+                let from = if inherits {
+                    inherited.zip(workspace.map(|w| w.root.as_path()))
                 } else {
-                    entry.get("path").and_then(Value::as_str).map(|path| Dep {
-                        key: key.clone(),
-                        renamed: entry.contains_key("package"),
-                        dir: join(dir, path),
-                    })
+                    local.map(|t| (t, dir))
                 };
-                if let Some(dep) = found {
-                    deps.insert(dep);
-                }
+                let path = from.and_then(|(entry, base)| {
+                    Some(Dep {
+                        key: name.clone(),
+                        renamed: entry.contains_key("package"),
+                        dir: join(base, entry.get("path")?.as_str()?),
+                    })
+                });
+                found.push(Dependency {
+                    name,
+                    kind,
+                    target,
+                    local,
+                    inherited,
+                    path,
+                });
             }
         }
     }
-    deps.into_iter().collect()
+    found
+}
+
+/// Selection follows normal and build paths once, regardless of target.
+pub(crate) fn path_deps(deps: Vec<Dependency<'_>>) -> Vec<Dep> {
+    deps.into_iter()
+        .filter(|dep| dep.kind != DepKind::Dev)
+        .filter_map(|dep| dep.path)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 #[cfg(test)]
@@ -338,11 +360,12 @@ mod tests {
         );
         let dir = root.join("crates").join("app");
         let table = read(&dir.join("Cargo.toml")).unwrap();
-        let workspace = find_workspace(&dir).unwrap().unwrap();
-        let deps: Vec<(String, bool, PathBuf)> = path_deps(&dir, &table, Some(&workspace))
-            .into_iter()
-            .map(|d| (d.key, d.renamed, d.dir))
-            .collect();
+        let workspace = Manifests::default().workspace(&dir).unwrap().unwrap();
+        let deps: Vec<(String, bool, PathBuf)> =
+            path_deps(dependencies(&dir, &table, Some(&workspace)))
+                .into_iter()
+                .map(|d| (d.key, d.renamed, d.dir))
+                .collect();
         let crates = root.join("crates");
         let expected = [
             ("alias", true, "real"),
@@ -370,7 +393,7 @@ mod tests {
         );
         let dir = root.join("app");
         let table = read(&dir.join("Cargo.toml")).unwrap();
-        let keys: Vec<String> = path_deps(&dir, &table, None)
+        let keys: Vec<String> = path_deps(dependencies(&dir, &table, None))
             .into_iter()
             .map(|d| d.key)
             .collect();
@@ -411,7 +434,8 @@ mod tests {
             );
         }
         fs::create_dir_all(root.join("crates").join("notes")).unwrap();
-        let workspace = find_workspace(&root.join("crates").join("a"))
+        let workspace = Manifests::default()
+            .workspace(&root.join("crates").join("a"))
             .unwrap()
             .unwrap();
         assert_eq!(workspace.root, root);
@@ -443,10 +467,11 @@ mod tests {
             "[package]\nname = \"top\"\n[workspace]\nmembers = [\"crates/*\"]\n",
         );
         write(&root, "crates/a/Cargo.toml", "[package]\nname = \"a\"\n");
-        let workspace = find_workspace(&root.join("crates").join("a"))
+        let workspace = Manifests::default()
+            .workspace(&root.join("crates").join("a"))
             .unwrap()
             .unwrap();
-        assert!(workspace.package);
+        assert!(workspace.manifest.contains_key("package"));
         assert_eq!(
             members(&workspace),
             [root.clone(), root.join("crates").join("a")]

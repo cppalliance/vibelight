@@ -6,14 +6,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use toml::{Table, Value};
 
 use crate::config;
-use crate::manifest::{self, Workspace, relative};
-use crate::manifest_facts::DepKind;
+use crate::manifest::{self, DepKind, Manifests, Workspace, relative};
 
 /// The config a scaffold wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,9 +39,9 @@ struct Left {
 /// # Errors
 /// Returns an error when the folder cannot be read or the file cannot be
 /// written.
-pub(crate) fn write(start: &Path) -> Result<Option<Written>> {
-    let (root, text, left_out) = if let Some(workspace) = manifest::find_workspace(start)? {
-        let left = left_out(&workspace);
+pub(crate) fn write(start: &Path, manifests: &mut Manifests) -> Result<Option<Written>> {
+    let (root, text, left_out) = if let Some(workspace) = manifests.workspace(start)? {
+        let left = left_out(&workspace, manifests);
         (workspace.root.clone(), text(true, &left), left.len())
     } else {
         let start = manifest::normalize(start)?;
@@ -53,7 +54,9 @@ pub(crate) fn write(start: &Path) -> Result<Option<Written>> {
         (root.to_path_buf(), text(false, &[]), 0)
     };
     let path = root.join(config::FILE);
-    fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
+    fs::File::create_new(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .with_context(|| format!("cannot write {}", path.display()))?;
     Ok(Some(Written { path, left_out }))
 }
 
@@ -89,7 +92,7 @@ struct Member {
     dir: PathBuf,
     rel: String,
     name: String,
-    table: Table,
+    table: Rc<Table>,
 }
 
 /// Finds the members that only support development, sorted by folder: a
@@ -98,11 +101,11 @@ struct Member {
 /// helper, and a crate that other members use only as a build or dev
 /// dependency. A member whose manifest cannot be read is kept, so the run
 /// reports it.
-fn left_out(workspace: &Workspace) -> Vec<Left> {
+fn left_out(workspace: &Workspace, manifests: &mut Manifests) -> Vec<Left> {
     let members: Vec<Member> = manifest::members(workspace)
         .into_iter()
         .filter_map(|dir| {
-            let table = manifest::read(&dir.join("Cargo.toml")).ok()?;
+            let table = manifests.load(&dir).ok()??;
             let name = table
                 .get("package")
                 .and_then(|p| p.get("name"))
@@ -209,15 +212,15 @@ fn by_use(uses: Option<&Uses>) -> Option<&'static str> {
 fn dependents(workspace: &Workspace, members: &[Member]) -> BTreeMap<PathBuf, Uses> {
     let mut by_dir: BTreeMap<PathBuf, Uses> = BTreeMap::new();
     for member in members {
-        for kind in [DepKind::Normal, DepKind::Build, DepKind::Dev] {
-            let deps = manifest::deps_in(&member.dir, &member.table, Some(workspace), &[kind]);
-            for dep in deps.into_iter().filter(|dep| dep.dir != member.dir) {
-                let found = by_dir.entry(dep.dir).or_default();
-                match kind {
-                    DepKind::Normal => found.normal = true,
-                    DepKind::Build => found.build = true,
-                    DepKind::Dev => found.dev = true,
-                }
+        for entry in manifest::dependencies(&member.dir, &member.table, Some(workspace)) {
+            let Some(dep) = entry.path.filter(|dep| dep.dir != member.dir) else {
+                continue;
+            };
+            let found = by_dir.entry(dep.dir).or_default();
+            match entry.kind {
+                DepKind::Normal => found.normal = true,
+                DepKind::Build => found.build = true,
+                DepKind::Dev => found.dev = true,
             }
         }
     }
@@ -288,6 +291,10 @@ fn alias_targets<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<Target<'a>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write(start: &Path) -> Result<Option<Written>> {
+        super::write(start, &mut Manifests::default())
+    }
 
     fn write_file(dir: &Path, rel: &str, text: &str) {
         let path = dir.join(rel);
@@ -401,6 +408,13 @@ mod tests {
                 "crates = [\".\"]\nfollow = [\"**\"]\nexclude = []\nout = \".vibelight\"\n"
             ),
             "{text}"
+        );
+        // Another caller may have created the file since config discovery.
+        fs::write(&written.path, "crates = ['mine']\n").unwrap();
+        assert!(write(&root).is_err());
+        assert_eq!(
+            fs::read_to_string(&written.path).unwrap(),
+            "crates = ['mine']\n"
         );
     }
 

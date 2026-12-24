@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::config::{MEMBERS, NOTE, garden};
-use crate::support::{lines, markdown, names, read_run, vibelight_in};
+use crate::support::{lines, markdown, names, read_run, scratch, vibelight_in, write_crate};
 
 /// A path below the repository, written the way the notes print it.
 fn shown(parts: &[&str]) -> String {
@@ -42,6 +42,48 @@ const RECORDS: &str = "*Updated 2026-01-01T00:00:00Z*\n\
 const PAGE: &str = "<!-- Updated 2026-01-01T00:00:00Z -->\n<!DOCTYPE html>\n<html>\n";
 
 #[test]
+fn invalid_target_names_stop_the_run_before_any_report_writes() {
+    let tmp = scratch("invalid-target-names");
+    let dir = tmp.path();
+    let sentinel = dir.join("sentinel.md");
+    fs::write(&sentinel, "Keep me").unwrap();
+    let absolute = dir.join("sentinel");
+    for name in [
+        "../../sentinel",
+        r"..\..\sentinel",
+        absolute.to_str().unwrap(),
+        "./nested",
+        "nested/",
+        ".",
+        "..",
+        "",
+        "two\nlines",
+    ] {
+        let quoted = serde_json::to_string(name).unwrap();
+        write_crate(
+            dir,
+            "valid",
+            &format!("[[bin]]\nname = {quoted}\npath = \"src/tool.rs\"\n"),
+            &[
+                ("src/lib.rs", "pub struct Item;"),
+                ("src/tool.rs", "fn main() {}"),
+            ],
+        );
+        let result = vibelight_in(dir, &[".", "-o", "out"]);
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "Keep me");
+        assert_eq!(result.status.code(), Some(1), "{name:?}: {result:?}");
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.contains("invalid output name"), "{name:?}: {error}");
+        assert!(
+            result.stdout.is_empty(),
+            "{name:?}: {:?}",
+            lines(&result.stdout)
+        );
+        assert!(!dir.join("out").exists(), "{name:?}");
+    }
+}
+
+#[test]
 fn a_run_removes_the_outlines_no_crate_writes_and_keeps_every_other_file() {
     let (_tmp, repo) = garden(MEMBERS);
     assert!(vibelight_in(&repo, &[]).status.success());
@@ -53,7 +95,7 @@ fn a_run_removes_the_outlines_no_crate_writes_and_keeps_every_other_file() {
     fs::write(md.join("README.md"), "# Notes\n").unwrap();
     fs::write(md.join("notes.txt"), outline).unwrap();
     fs::write(md.join("old.html"), PAGE).unwrap();
-    fs::write(out.join("old.html"), PAGE).unwrap();
+    fs::write(out.join("old.html"), PAGE.replace('\n', "\r\n")).unwrap();
     fs::write(out.join("other.html"), "<!DOCTYPE html>\n").unwrap();
     let result = vibelight_in(&repo, &[]);
     assert!(result.status.success());
@@ -101,6 +143,27 @@ fn cleanup_requires_the_right_format_and_location() {
         ("saved.md", index),
         ("md/example.md", PAGE),
         ("example.html", RECORDS),
+        (
+            "notes.html",
+            "<!-- Updated yesterday -->\n<!DOCTYPE html>\n",
+        ),
+        (
+            "md/notes.md",
+            "*Updated yesterday*\n<!-- vibelight-outline -->\n",
+        ),
+        (
+            "saved.html",
+            "*Updated 2026-01-01T00:00:00Z*\n<!DOCTYPE html>\n",
+        ),
+        (
+            "md/wrong.md",
+            "<!-- Updated 2026-01-01T00:00:00Z -->\n<!-- vibelight-outline -->\n",
+        ),
+        (
+            "md/extra.md",
+            "*Updated 2026-01-01T00:00:00Z* \n<!-- vibelight-outline -->\n",
+        ),
+        ("old.md", "*Updated recently*\n\n<a id=\"crate.old\"></a>\n"),
         ("html/example.js", PAGE),
         ("html/example.html", "vibelightPage(\n"),
     ];

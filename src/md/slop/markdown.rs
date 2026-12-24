@@ -9,7 +9,7 @@ use crate::stamp;
 
 use super::contract::declarations;
 use super::facts::module_path;
-use super::prose::{code, detail, fence};
+use super::prose::{code, detail, fence, outline_url};
 use super::{Entry, MARKER, ModId, Node, REVIEW_PROMPT, RenderInput, reach};
 
 /// Use numeric module IDs so duplicate module names, punctuation and raw
@@ -172,17 +172,10 @@ fn paths(out: &mut String, records: &[Node]) {
             // itself be an alias. Link straight to the defining target here.
             let definition = format!("{stem}::{}", r.required("definition"));
             let label = code(&definition);
-            if stem
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
-            {
-                let fragment = r
-                    .get("module")
-                    .map_or_else(String::new, |m| format!("#api-{}", m.plain()));
-                let _ = write!(out, " → [{label}]({stem}.md{fragment})");
-            } else {
-                let _ = write!(out, " → {label}");
-            }
+            let fragment = r
+                .get("module")
+                .map_or_else(String::new, |m| format!("#api-{}", m.plain()));
+            let _ = write!(out, " → [{label}]({}{fragment})", outline_url(stem));
             if let Some(loc) = r.field("loc") {
                 let _ = write!(out, " · {}", code(loc));
             }

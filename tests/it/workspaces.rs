@@ -51,6 +51,41 @@ fn a_workspace_run_matches_the_goldens_of_every_crate() {
     }
 }
 
+#[test]
+fn a_binary_links_to_the_same_sibling_library_that_the_index_counts() {
+    let tmp = support::scratch("binary-sibling-library");
+    let repo = tmp.path();
+    write_crate(
+        repo,
+        "gauge",
+        "[lib]\nname = \"dial_lib\"\n",
+        &[
+            ("src/lib.rs", "pub struct Dial;\n"),
+            (
+                "src/main.rs",
+                "pub fn read(_: dial_lib::Dial) {}\nfn main() {}\n",
+            ),
+        ],
+    );
+    let result = vibelight_in(repo, &["-o", "out"]);
+    assert!(result.status.success(), "{:?}", lines(&result.stderr));
+    let out = repo.join("out");
+    let index = fs::read_to_string(markdown(&out).join("index.md")).unwrap();
+    assert!(
+        index.contains("`gauge` uses `dial_lib` (1 item)"),
+        "{index}"
+    );
+    let pages = read_pages(&out);
+    let binary = file_text(&pages, "gauge.html");
+    assert!(
+        binary.contains(
+            "<a class=\"cross\" href=\"dial_lib.html#type.dial_lib.Dial\">dial_lib::Dial</a>"
+        ),
+        "{binary}"
+    );
+    assert!(ids(file_text(&pages, "dial_lib.html")).contains("type.dial_lib.Dial"));
+}
+
 const REVERSE_ORDER_CASES: [(&str, &[&str]); 2] = [
     ("garden", &["alpha", "beta", "facade"]),
     ("values", &["origin", "relay", "front"]),

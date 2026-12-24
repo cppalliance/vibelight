@@ -43,7 +43,7 @@ pub(crate) fn build(run: &AnalysisRun<'_>) -> Graph {
         let Some(from) = u.module else {
             continue;
         };
-        let to = home(run, u.item);
+        let to = run.home(u.item);
         let krate = &run.krates[t];
         if encloses(krate, from, to) || encloses(krate, to, from) {
             continue;
@@ -70,18 +70,6 @@ pub(crate) fn build(run: &AnalysisRun<'_>) -> Graph {
             out
         })
         .collect()
-}
-
-/// Returns the module that declares an item: a module's own, a member's
-/// or a part's declaration's, and an impl member's impl's home.
-fn home(run: &AnalysisRun<'_>, item: ItemId) -> ModId {
-    let krate = &run.krates[item.target];
-    match item.item {
-        ItemRef::Module(m) => m,
-        ItemRef::Decl(d) | ItemRef::Own(d, _) | ItemRef::Variant(d, _) => krate.decls[d].module,
-        ItemRef::Value(at) => at.module,
-        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => run.impl_home(item.target, i),
-    }
 }
 
 /// Returns one target's module graph turned around: for each module, the
@@ -163,7 +151,7 @@ fn credited(
     s: usize,
     item: ItemId,
 ) -> usize {
-    let depends = |t: usize| run.analysis_deps[s].values().any(|&d| d == t);
+    let depends = |t: usize| run.targets[s].deps.values().any(|&d| d == t);
     if depends(item.target) {
         return item.target;
     }

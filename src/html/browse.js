@@ -99,7 +99,26 @@
   }
 
   function address(stem, id) {
-    return stem === INDEX && !id ? '' : stem + '/' + (id || '');
+    return stem === INDEX && !id ? '' : encodeURIComponent(stem) + '/' + encodeURI(id || '');
+  }
+
+  // The renderer uses the original filename. Match a known page before
+  // interpreting a '#' in a standalone file's name as a fragment.
+  function destination(a) {
+    var href = a.getAttribute('href');
+    var page = /^([^/]+)\.html(?:#(.*))?$/.exec(href);
+    var stem, id;
+    if (page && records[page[1]]) {
+      stem = page[1];
+      id = page[2] || '';
+    } else if (href.startsWith('#')) {
+      id = href.slice(1);
+      stem = id ? tabs[active].stem : INDEX;
+    } else {
+      return null;
+    }
+    if (full(tabs[active]) && a.closest('.vl-view')) id = 'full/' + id;
+    return { stem: stem, id: id };
   }
 
   // The app's frame: the bar with its tabs and search, and the views.
@@ -522,26 +541,17 @@
     if (!a || a.target) {
       return;
     }
-    var href = a.getAttribute('href');
-    var other = /^([^\/#?:]+)\.html(?:#(.*))?$/.exec(href);
-    var here = /^#(.*)$/.exec(href);
-    var newTabWanted = e.ctrlKey || e.metaKey;
-    if (other || here) {
+    var to = destination(a);
+    if (to) {
       e.preventDefault();
-      var stem = other ? other[1] : here[1] ? tabs[active].stem : INDEX;
-      var id = other ? other[2] || '' : here[1];
-      if (full(tabs[active]) && a.closest('.vl-view')) id = 'full/' + id;
-      if (a.classList.contains('vl-home')) {
-        stem = INDEX;
-        id = '';
-      }
-      if (newTabWanted) {
-        open(stem, id);
+      if (e.ctrlKey || e.metaKey) {
+        open(to.stem, to.id);
       } else {
-        go(stem, id);
+        go(to.stem, to.id);
       }
       return;
     }
+    var href = a.getAttribute('href');
     if (/\.rs(#L\d+)?$/.test(href) && !/^[a-z]+:/i.test(href)) {
       e.preventDefault();
       copySource(href);
@@ -560,15 +570,13 @@
       return;
     }
     var a = e.target.closest ? e.target.closest('a[href]') : null;
-    if (!a) {
+    if (!a || a.target) {
       return;
     }
-    var other = /^([^\/#?:]+)\.html(?:#(.*))?$/.exec(a.getAttribute('href'));
-    var here = /^#(.+)$/.exec(a.getAttribute('href'));
-    if (other || here) {
+    var to = destination(a);
+    if (to) {
       e.preventDefault();
-      var id = other ? other[2] || '' : here[1];
-      open(other ? other[1] : tabs[active].stem, (full(tabs[active]) ? 'full/' : '') + id);
+      open(to.stem, to.id);
     }
   });
 

@@ -188,6 +188,7 @@ pub(crate) fn outline(
             .filter_map(|(other, edges)| Some((stem(other), *edges.get(&t)?)))
             .collect();
         let dir = shown(&chosen.base, &chosen.packages[p].dir);
+        let prefix = (chosen.packages.len() > 1 && dir != ".").then(|| dir.replace('\\', "/"));
         let dashed = target.title.replace('_', "-");
         let titles = [
             target.title.as_str(),
@@ -223,10 +224,6 @@ pub(crate) fn outline(
         api.push(made.headings);
         unused.push(made.unused);
         pages.push((target.stem.clone(), page.doc.title.clone(), made.content));
-        let prefix = (chosen.packages.len() > 1)
-            .then(|| manifest::relative(&chosen.base, &chosen.packages[p].dir))
-            .flatten()
-            .filter(|prefix| !prefix.is_empty());
         outcome
             .warnings
             .extend(krate.warnings.iter().map(|warning| Warning {
@@ -414,10 +411,17 @@ pub(crate) fn targets(chosen: &Chosen) -> Result<Vec<(usize, &Target)>> {
     targets.sort_by(|a, b| a.1.stem.cmp(&b.1.stem).then(a.0.cmp(&b.0)));
     let mut outputs = BTreeMap::new();
     for &(second, target) in &targets {
+        let name = |p: usize| inputs::shown(&chosen.base, &chosen.packages[p].dir);
+        if !crate::folders::valid_stem(&target.stem) {
+            bail!(
+                "{} has invalid output name {:?}: expected a single file name",
+                name(second),
+                target.stem
+            );
+        }
         let file = format!("{}.md", target.stem);
         let key = crate::folders::output_key(Path::new(&file));
         if let Some((first, previous)) = outputs.insert(key, (second, file.clone())) {
-            let name = |p: usize| inputs::shown(&chosen.base, &chosen.packages[p].dir);
             if previous != file {
                 bail!(
                     "{} and {} have conflicting output names md/{previous} and md/{file}",
@@ -436,7 +440,8 @@ pub(crate) fn targets(chosen: &Chosen) -> Result<Vec<(usize, &Target)>> {
 }
 
 /// Maps, for each target, every dependency name it may write to the index
-/// of that dependency's library target in the run.
+/// of that dependency's library target in the run. A binary can also name
+/// its package's library unless an explicit dependency takes that name.
 pub(crate) fn crate_map(
     chosen: &Chosen,
     targets: &[(usize, &Target)],
@@ -449,9 +454,9 @@ pub(crate) fn crate_map(
         .collect();
     targets
         .iter()
-        .map(|&(p, _)| {
+        .map(|&(p, target)| {
             let package = &chosen.packages[p];
-            package
+            let mut deps: BTreeMap<_, _> = package
                 .deps
                 .iter()
                 .filter(|dep| dep.dir != package.dir)
@@ -464,7 +469,11 @@ pub(crate) fn crate_map(
                     };
                     Some((name, lib))
                 })
-                .collect()
+                .collect();
+            if let (TargetKind::Bin, Some(&lib)) = (target.kind, libs.get(package.dir.as_path())) {
+                deps.entry(targets[lib].1.crate_name.clone()).or_insert(lib);
+            }
+            deps
         })
         .collect()
 }

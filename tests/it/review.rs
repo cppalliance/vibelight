@@ -97,6 +97,95 @@ fn implemented_traits_link_to_public_definitions_across_crates() {
 }
 
 #[test]
+fn public_members_keep_their_impl_conditions_and_skip_private_specializations() {
+    let (_tmp, repo) = garden("crates = [\"sample\"]\n");
+    write_crate(
+        &repo.join("sample"),
+        "sample",
+        "",
+        &[(
+            "src/lib.rs",
+            r"
+            pub struct Wrapper<T>(T);
+            struct Hidden;
+            mod inner { pub struct Key; }
+            pub use inner::Key as Token;
+            pub trait SendTo<T> {}
+            impl SendTo<Hidden> for Wrapper<u8> {}
+            impl SendTo<u8> for Wrapper<Hidden> {}
+            impl Wrapper<Hidden> {
+                pub const SECRET: u8 = 1;
+                pub fn hidden_op(&self) {}
+            }
+            impl Wrapper<u8> { pub fn read(&self) -> u8 { self.0 } }
+            impl Wrapper<u16> { pub fn read(&self) -> u16 { self.0 } }
+            impl Wrapper<inner::Key> { pub fn unlock() {} }
+            impl<T> Wrapper<T> where T: Copy {
+                /// Return a copy.
+                pub fn copy(&self) -> T { self.0 }
+            }
+            impl<T: Clone> Wrapper<T> { pub fn duplicate(&self) -> T { self.0.clone() } }
+            impl<T> Wrapper<T> { pub fn any(&self) -> &T { &self.0 } }
+        ",
+        )],
+    );
+    let data = report(&repo);
+    let page = public(&data, "sample");
+    let search = unpack(data["reviewSearch"].as_str().unwrap());
+    let full = crate::support::page(&repo.join(".vibelight"), "sample");
+    assert!(!page.contains("<dt>Implements</dt>"));
+    for item in ["hidden_op", "SECRET"] {
+        assert!(!page.contains(item), "{item}: {page}");
+        assert!(!search.contains(item), "{item}: {search}");
+        assert!(full.contains(item), "{item}: {full}");
+    }
+    let (synopsis, details) = page.split_once("<h2>Wrapper details</h2>").unwrap();
+    for header in [
+        "impl Wrapper&lt;u8&gt;",
+        "impl Wrapper&lt;u16&gt;",
+        "impl Wrapper&lt;inner::Key&gt;",
+        "impl&lt;T&gt; Wrapper&lt;T&gt; where T: Copy",
+        "impl&lt;T: Clone&gt; Wrapper&lt;T&gt;",
+    ] {
+        assert!(
+            synopsis.contains(header) && details.contains(header),
+            "{header}: {page}"
+        );
+    }
+    assert!(!page.contains("impl&lt;T&gt; Wrapper&lt;T&gt;</code>"));
+    assert!(synopsis.contains("Return a copy.") && details.contains("Return a copy."));
+    assert_eq!(search.matches(".read\"").count(), 2);
+    for name in ["unlock", "copy", "duplicate", "any"] {
+        assert!(search.contains(&format!(".{name}\"")), "{name}: {search}");
+    }
+}
+
+#[test]
+fn omitted_default_arguments_specialize_an_otherwise_unbounded_impl() {
+    let (_tmp, repo) = garden("crates = [\"sample\"]\n");
+    write_crate(
+        &repo.join("sample"),
+        "sample",
+        "",
+        &[(
+            "src/lib.rs",
+            r"
+            pub struct Batch<'a, T, const N: usize = 8>(&'a [T; N]);
+            impl<'a, T> Batch<'a, T> { pub const DEFAULT_LEN: usize = 8; }
+            impl<'a, T, const N: usize> Batch<'a, T, N> { pub fn len(&self) -> usize { N } }
+        ",
+        )],
+    );
+    let page = public(&report(&repo), "sample");
+    assert_eq!(
+        page.matches("impl&lt;'a, T&gt; Batch&lt;'a, T&gt;").count(),
+        2
+    );
+    assert!(page.contains("<strong>len</strong>"));
+    assert!(!page.contains("impl&lt;'a, T, const N"));
+}
+
+#[test]
 fn configured_facades_change_the_groups_and_empty_groups_are_omitted() {
     for (globs, titles, order) in [
         (

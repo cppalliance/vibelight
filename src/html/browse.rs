@@ -97,7 +97,7 @@ pub(crate) fn search(run: &[Anchors], api: &[Vec<String>]) -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&json(page.file.trim_end_matches(".html")));
+        out.push_str(&json(page.file.strip_suffix(".html").unwrap_or(&page.file)));
     }
     out.push_str("],\"ids\":[");
     let mut first = true;
@@ -302,14 +302,14 @@ mod tests {
                 values: BTreeMap::new(),
             },
             Anchors {
-                file: "b.html".to_owned(),
+                file: "b.html.html".to_owned(),
                 ids: Vec::new(),
                 values,
             },
         ];
         assert_eq!(
             search(&run, &[vec!["api.Run".to_owned()]]),
-            "{\"pages\":[\"a\",\"b\"],\"ids\":[\n[0,\"type.a.A\"],\n[0,\"api.Run\"],\
+            "{\"pages\":[\"a\",\"b.html\"],\"ids\":[\n[0,\"type.a.A\"],\n[0,\"api.Run\"],\
              \n[1,\"fn.b.run\"]\n]}"
         );
     }

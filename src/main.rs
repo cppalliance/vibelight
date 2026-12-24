@@ -93,27 +93,29 @@ fn main() -> ExitCode {
 fn run(args: &Args) -> Result<ExitCode> {
     let cwd = env::current_dir().context("cannot read the current directory")?;
     let stamp = stamp::now()?;
-    let mut notes = Vec::new();
+    let mut manifests = manifest::Manifests::default();
     let mut config = config::find(&cwd)?;
     if config.is_none() && args.crate_paths.is_empty() {
-        let Some(written) = scaffold::write(&cwd)? else {
+        let Some(written) = scaffold::write(&cwd, &mut manifests)? else {
             usage("name a crate, or run vibelight inside a Rust repository");
         };
         let path = shown(&written.path, &cwd);
-        notes.push(match written.left_out {
+        let note = match written.left_out {
             0 => format!("created {path}; edit it to choose the crates"),
             n => format!(
                 "created {path}, which leaves out {n} crate{}; edit it to choose the crates",
                 plural(n)
             ),
-        });
+        };
+        // This side effect survives even if selection or analysis fails.
+        eprintln!("note: {note}");
         config = Some(config::read(&written.path)?);
     }
     let plan = config::plan(&args.crate_paths, args.out.as_deref(), config);
     let Some(selection) = &plan.selection else {
         usage("name a crate, or set `workspace` or `crates` in vibelight.toml");
     };
-    let chosen = inputs::choose(selection, &plan.follow, &plan.exclude)?;
+    let chosen = inputs::choose(selection, &plan.follow, &plan.exclude, manifests)?;
     let pipeline::Outcome {
         files,
         mut warnings,
@@ -128,7 +130,7 @@ fn run(args: &Args) -> Result<ExitCode> {
     for path in &paths {
         println!("{path}");
     }
-    notes.extend(chosen.notes);
+    let mut notes = chosen.notes;
     notes.extend(quiet_notes);
     if let Some(path) = &written.gitignore {
         notes.push(format!("created {}", shown(path, &cwd)));

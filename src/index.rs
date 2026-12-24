@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 
 use crate::html::document::instability;
+use crate::md::slop::{code, outline_url};
 
 /// The index's file name in the markdown folder.
 pub(crate) const FILE: &str = "index.md";
@@ -53,9 +54,10 @@ pub(crate) fn render(entries: &[Entry]) -> String {
         };
         let _ = writeln!(
             out,
-            "- [{stem}.md]({stem}.md): `{dir}`, {how}, {kb} KB",
-            stem = entry.stem,
-            dir = entry.dir,
+            "- [{label}.md]({url}): {dir}, {how}, {kb} KB",
+            label = label(&entry.stem),
+            url = outline_url(&entry.stem),
+            dir = code(&entry.dir),
             kb = entry.bytes.div_ceil(1024),
         );
     }
@@ -76,6 +78,26 @@ pub(crate) fn render(entries: &[Entry]) -> String {
     out
 }
 
+/// Keep the filename literal inside the link. Underscores inside words
+/// cannot open or close emphasis, so ordinary Rust names stay readable.
+fn label(stem: &str) -> String {
+    let mut out = String::with_capacity(stem.len());
+    let mut chars = stem.chars().peekable();
+    let mut after_word = false;
+    while let Some(c) = chars.next() {
+        if matches!(
+            c,
+            '[' | ']' | '\\' | '`' | '*' | '~' | '<' | '>' | '&' | '$' | '|'
+        ) || (c == '_' && !(after_word && chars.peek().is_some_and(|c| c.is_alphanumeric())))
+        {
+            out.push('\\');
+        }
+        out.push(c);
+        after_word = c.is_alphanumeric();
+    }
+    out
+}
+
 /// Tells whether some outline uses another.
 fn crosses(entries: &[Entry]) -> bool {
     entries.iter().any(|entry| !entry.uses.is_empty())
@@ -89,7 +111,7 @@ fn uses_line(out: &mut String, entry: &Entry) {
     if entry.uses.is_empty() && entry.used_by.is_empty() {
         return;
     }
-    let _ = write!(out, "- `{}`", entry.stem);
+    let _ = write!(out, "- {}", code(&entry.stem));
     for (label, others) in [("uses", &entry.uses), ("used by", &entry.used_by)] {
         if others.is_empty() {
             continue;
@@ -100,7 +122,7 @@ fn uses_line(out: &mut String, entry: &Entry) {
                 out.push_str(", ");
             }
             let noun = if *n == 1 { "item" } else { "items" };
-            let _ = write!(out, "`{stem}` ({n} {noun})");
+            let _ = write!(out, "{} ({n} {noun})", code(stem));
         }
         out.push(';');
     }
@@ -140,6 +162,29 @@ mod tests {
             "\n\n- [alpha.md](alpha.md): `crates/alpha`, selected, 1 KB\n\
              - [delta.md](delta.md): `crates/delta`, followed, 3 KB\n"
         ));
+    }
+
+    #[test]
+    fn directories_and_dependency_names_stay_inside_code_spans() {
+        use pulldown_cmark::{Event, Parser, Tag};
+
+        let dir = "folder` [extra](other) `\n- another";
+        let dependency = "` [extra](other) `";
+        let text = render(&[Entry {
+            stem: "my_crate".into(),
+            dir: dir.into(),
+            followed: false,
+            bytes: 1,
+            uses: vec![(dependency.into(), 1)],
+            used_by: Vec::new(),
+        }]);
+        assert!(text.contains("- [my_crate.md](my_crate.md): "));
+        assert!(text.contains(&code(&dir.replace('\n', " "))));
+        assert!(text.contains(&format!("uses {}", code(dependency))));
+        let links = Parser::new(&text)
+            .filter(|event| matches!(event, Event::Start(Tag::Link { .. })))
+            .count();
+        assert_eq!(links, 1, "{text}");
     }
 
     #[test]

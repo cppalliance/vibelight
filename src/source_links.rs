@@ -262,10 +262,20 @@ fn file_url(file: &AbsPath) -> String {
 /// `-._~/!$&'*+,;=:@`, which can stand as is in a URL path, an HTML `href`,
 /// and a JSON string. Hex digits are uppercase.
 fn encode(bytes: &[u8]) -> String {
+    percent_encode(bytes, b"-._~/!$&'*+,;=:@")
+}
+
+/// For a single filename in a Markdown link, keep only unreserved bytes.
+/// In particular, an ampersand can introduce a character reference.
+pub(crate) fn encode_component(name: &str) -> String {
+    percent_encode(name.as_bytes(), b"-._~")
+}
+
+fn percent_encode(bytes: &[u8], punctuation: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(bytes.len());
     for &byte in bytes {
-        if byte.is_ascii_alphanumeric() || b"-._~/!$&'*+,;=:@".contains(&byte) {
+        if byte.is_ascii_alphanumeric() || punctuation.contains(&byte) {
             out.push(char::from(byte));
         } else {
             out.push('%');

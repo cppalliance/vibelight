@@ -14,7 +14,8 @@ use std::fmt::Write as _;
 use crate::access::{Access, covers, encloses, join, reexported, spell, written as written_access};
 use crate::analysis::{AnalysisRun, ItemId, ItemRef, PathKind, Use, UseKind, is_value, library_of};
 use crate::census::{Context, Form, NameCount, SourceId};
-use crate::manifest_facts::{DepEntry, DepKind};
+use crate::manifest::DepKind;
+use crate::manifest_facts::DepEntry;
 use crate::md::leads::items::Catalog;
 use crate::md::leads::types::{Ty, leaf};
 use crate::md::leads::words::words;
@@ -291,19 +292,6 @@ fn namesake(name: &str, module: &str) -> bool {
     })
 }
 
-/// Returns the module an item is in: a module's is itself, a part's is its
-/// declaration's, and an impl member's is its type's, or the impl's for an
-/// impl of no declaration of the run.
-fn home(run: &AnalysisRun<'_>, item: ItemId) -> ModId {
-    let krate = &run.krates[item.target];
-    match item.item {
-        ItemRef::Module(m) => m,
-        ItemRef::Decl(d) | ItemRef::Own(d, _) | ItemRef::Variant(d, _) => krate.decls[d].module,
-        ItemRef::Value(at) => at.module,
-        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => run.impl_home(item.target, i),
-    }
-}
-
 /// Tells whether an item is part of a candidate: the candidate itself, or a
 /// field, variant, trait item, or impl member of its declaration.
 fn part_of(run: &AnalysisRun<'_>, c: &Candidate<'_>, item: ItemId) -> bool {
@@ -321,7 +309,7 @@ fn part_of(run: &AnalysisRun<'_>, c: &Candidate<'_>, item: ItemId) -> bool {
 
 /// Tells whether an item is another item of a candidate's module.
 fn neighbor(run: &AnalysisRun<'_>, c: &Candidate<'_>, item: ItemId) -> bool {
-    item.target == c.item.target && !part_of(run, c, item) && home(run, item) == c.module
+    item.target == c.item.target && !part_of(run, c, item) && run.home(item) == c.module
 }
 
 /// Returns the texts a candidate's declaration writes and the bodies it
@@ -695,7 +683,7 @@ fn record_glob(
     let Some((first, rest)) = path.split_first() else {
         return;
     };
-    if let Some(&t) = run.analysis_deps[u].get(first) {
+    if let Some(&t) = run.targets[u].deps.get(first) {
         if let Some(m) = module_at(&run.krates[t], 0, rest, false) {
             out.insert((t, m));
         }
@@ -765,9 +753,11 @@ fn no_observed_reexport_use(run: &AnalysisRun<'_>, scope: &Scope<'_>, out: &mut 
             continue;
         }
         let mut roots: Vec<&str> = vec![info.crate_name.as_str()];
-        for deps in &run.analysis_deps {
+        for target in run.targets {
             roots.extend(
-                deps.iter()
+                target
+                    .deps
+                    .iter()
                     .filter(|&(_, &d)| d == t)
                     .map(|(n, _)| n.as_str()),
             );
@@ -1404,8 +1394,7 @@ impl<'a> Scope<'a> {
         }
         let surface = (0..n)
             .map(|t| {
-                let reaches =
-                    |u: &usize| *u == t || run.analysis_deps[*u].values().any(|&d| d == t);
+                let reaches = |u: &usize| *u == t || run.targets[*u].deps.values().any(|&d| d == t);
                 (0..n)
                     .filter(reaches)
                     .any(|u| unread[run.targets[u].package])

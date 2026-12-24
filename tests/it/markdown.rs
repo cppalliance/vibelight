@@ -3,8 +3,12 @@
 
 use std::fs;
 
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+
 use crate::config::{MEMBERS, garden};
-use crate::support::{fixture_names, fixtures, input_of, lines, run, vibelight_default};
+use crate::support::{
+    fixture_names, fixtures, input_of, lines, run, scratch, vibelight_default, write_crate,
+};
 
 fn check_ranges(text: &str) {
     let lines: Vec<_> = text.lines().collect();
@@ -99,6 +103,89 @@ fn default_run_starts_with_the_review_then_the_contract_and_verification() {
     let records = fs::read_to_string(md.join("alpha.md")).unwrap();
     assert!(records.contains("```jsonl\n{\"k\":\"vibelight-outline\",\"schema\":2,"));
     assert_eq!(html, fs::read(out.join("index.html")).unwrap());
+}
+
+#[test]
+fn each_job_links_to_its_literal_filename_in_both_formats() {
+    let tmp = scratch("markdown-job-links");
+    let dir = tmp.path();
+    let out = dir.join("out");
+    for (stem, url) in [
+        (
+            "a #1 (test) [x] 20%",
+            "a%20%231%20%28test%29%20%5Bx%5D%2020%25.md",
+        ),
+        (
+            "café&copy;](extra) ![x](y) `z`",
+            "caf%C3%A9%26copy%3B%5D%28extra%29%20%21%5Bx%5D%28y%29%20%60z%60.md",
+        ),
+    ] {
+        let input = dir.join(format!("{stem}.rs"));
+        fs::write(&input, "pub struct Item;").unwrap();
+        let file = format!("{stem}.md");
+        let outline = out.join("md").join(&file);
+        for format in ["markdown", "jsonl"] {
+            let result = vibelight_default()
+                .arg(&input)
+                .args(["--markdown-format", format, "-o"])
+                .arg(&out)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(outline.is_file());
+            assert!(lines(&result.stdout).contains(&outline.display().to_string()));
+            let text = fs::read_to_string(out.join("md/index.md")).unwrap();
+            let mut links = Vec::new();
+            let mut label = String::new();
+            let mut in_link = false;
+            for event in Parser::new(&text) {
+                match event {
+                    Event::Start(Tag::Link { dest_url, .. }) => {
+                        links.push(dest_url.into_string());
+                        in_link = true;
+                    }
+                    Event::Text(s) if in_link => label.push_str(&s),
+                    Event::End(TagEnd::Link) => in_link = false,
+                    Event::Start(Tag::Image { .. }) => panic!("unexpected image in {text}"),
+                    _ => {}
+                }
+            }
+            assert_eq!(links, [url], "{text}");
+            assert_eq!(label, file, "{text}");
+        }
+    }
+}
+
+#[test]
+fn reexports_link_to_the_defining_outline_even_for_the_reserved_index_name() {
+    let tmp = scratch("markdown-reexport-links");
+    let dir = tmp.path();
+    write_crate(
+        &dir.join("index"),
+        "index",
+        "",
+        &[("src/lib.rs", "pub struct Item;")],
+    );
+    write_crate(
+        &dir.join("facade"),
+        "facade",
+        "[dependencies]\nindex = { path = \"../index\" }\n",
+        &[("src/lib.rs", "pub use index::Item;")],
+    );
+    let result = vibelight_default()
+        .current_dir(dir)
+        .args(["facade", "index", "-o", "out"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let md = dir.join("out/md");
+    let facade = fs::read_to_string(md.join("facade.md")).unwrap();
+    let owner = fs::read_to_string(md.join("index.lib.md")).unwrap();
+    assert!(
+        facade.contains("[`index.lib::Item`](index.lib.md#api-0)"),
+        "{facade}"
+    );
+    assert!(owner.contains("<a id=\"api-0\"></a>"));
 }
 
 #[test]

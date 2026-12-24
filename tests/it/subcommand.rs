@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{markdown, read_pages, scratch, write_crate};
+use crate::support::{markdown, read_pages, scratch, vibelight_default, write_crate};
 
 /// The `vibelight` binary cargo built beside the shim, which the shim runs.
 fn tool() -> PathBuf {
@@ -17,42 +17,21 @@ fn tool() -> PathBuf {
     })
 }
 
-#[test]
-fn the_shim_runs_the_sibling_it_sits_beside() {
-    let out = Command::new(env!("CARGO_BIN_EXE_cargo-vibelight"))
-        .arg("--version")
-        .output()
-        .expect("the shim runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let version = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        version.trim(),
-        format!("vibelight {}", env!("CARGO_PKG_VERSION"))
-    );
+fn version(mut command: Command) -> Vec<u8> {
+    let out = command.arg("--version").output().expect("binary runs");
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.starts_with(b"vibelight "));
+    out.stdout
 }
 
 #[test]
-fn the_shim_drops_the_subcommand_name_cargo_passes() {
-    // `cargo vibelight --version` reaches the shim as `cargo-vibelight
-    // vibelight --version`, so the name is dropped and the rest is passed on.
-    let out = Command::new(env!("CARGO_BIN_EXE_cargo-vibelight"))
-        .args(["vibelight", "--version"])
-        .output()
-        .expect("the shim runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let version = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        version.trim(),
-        format!("vibelight {}", env!("CARGO_PKG_VERSION"))
-    );
+fn both_shim_invocations_report_the_sibling_version() {
+    let expected = version(vibelight_default());
+    let shim = env!("CARGO_BIN_EXE_cargo-vibelight");
+    assert_eq!(version(Command::new(shim)), expected);
+    let mut cargo = Command::new(shim);
+    cargo.arg("vibelight");
+    assert_eq!(version(cargo), expected);
 }
 
 #[test]
@@ -145,12 +124,18 @@ fn the_shim_distinguishes_missing_and_unusable_siblings() {
     check("cannot find", true);
     fs::create_dir(&sibling).unwrap();
     check("not a file", false);
+    fs::remove_dir(&sibling).unwrap();
     #[cfg(unix)]
     {
-        fs::remove_dir(&sibling).unwrap();
         std::os::unix::fs::symlink(&sibling, &sibling).unwrap();
         check("cannot inspect", false);
+        fs::remove_file(&sibling).unwrap();
     }
+    fs::write(&sibling, b"no executable here").unwrap();
+    check("cannot run", false);
+    fs::remove_file(&sibling).unwrap();
+    fs::copy(tool(), &sibling).unwrap();
+    assert_eq!(version(Command::new(shim)), version(vibelight_default()));
 }
 
 #[test]
