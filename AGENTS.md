@@ -1,17 +1,40 @@
-- When executing a plan, copy the plan to the plans/ directory, and the copied file will be named YYYY-MM-DD-{up-to-three-kebab-words}.plan.md. When the work ends, set the copy's todos to `completed` and add a short Outcome section.
-- vibelight exists so that a person can understand the architecture of vibe-coded code without reading its bodies. A page answers structural questions: what each crate is for, which crates are facades and which implement them, what a user of each facade can name, how the crates depend on each other, and where each piece is written. It prints what the source says, the same on every run, and never a generated explanation, so a reader can take a page as fact.
-- The reader of the HTML is reviewing a design and has minutes for a page. The review asks three things. Can the API be simpler: is every name needed, is there one way to do each thing, do two types have the same shape? Is each thing in the right place: the right crate and module, no more visible than its uses need, with dependencies that go one way? Are the comments enough to use an item without opening its body?
-- Every rendering choice serves that review: show declarations and their comments, never bodies; put the public API first; say what a number or a mark means where it appears; make every item traceable to its file and line; and leave out anything that makes a page longer without making its structure clearer. The HTML is for a person and the markdown is for a model, and neither is shaped for the other's reader.
-- When a rendering case is not covered by a written rule, make each signature and shape in the markdown's records read like one line of Rust source with the bodies removed, and the HTML look like a C++ header with Rust's visibility labels: a type's data members first, then the members of all its impls merged into the same block, a struct named `struct` or `class` by the first member shown, and a label only where the visibility changes. A facade's page shows what its users can name, and a type's private data, dim, so a reader can see what a value holds. A written rule always beats either look. Pin every such choice with a golden test.
-- The markdown is JSON Lines whose typed schema lives in `src/md/slop/schema.rs` and `src/md/slop/catalog.rs`; a new kind or field changes those types, the schema check in `src/md/slop/check.rs`, and the goldens together. Its goldens hold no link and show every source line as 0. The markdown is contextual to the run: a change in one crate may change another crate's markdown, but an HTML page changes only with its own crate and the crates it links to.
-- The golden files (`expected.md`, `expected.html`) are the specification. Change one only for an intended output change, in the same commit, after reading its diff. Never regenerate goldens to make a failing test pass.
-- Never push a tag. Tagging is reserved for the human, because a version tag starts the release workflow, which builds the release and publishes the crate to crates.io. So no `git tag` followed by a push, no `git push --tags`, no `git push origin <tag>`, no force-moving the `nightly` tag, and no `gh release create`, which creates a tag. Pushing branches to `master` stays allowed when the user has said to push.
+# VibeLight
 
-## Structural rules
+**Help a human review the architecture of an AI-written Rust project by reading its public interfaces and following the connections between crates.**
 
-- 1 file holds 1 domain concept with no length limit. Split a file only when it holds a second unrelated concept.
-- Production code uses the standard module layout: `foo.rs`, with `foo/bar.rs` for its children, and never `mod.rs`. No `#[path]`, apart from the test files below and the build script's `build/structure.rs`, which `tests/it/structure.rs` shares, and no inline `mod` blocks but tests. A module never has exactly one child file (tests aside): merge it, or make it a peer module `foo_bar.rs` declared beside `foo.rs`.
-- The HTML code is below `src/html` and the markdown code is below `src/md`. Neither names a module of the other: `build/structure.rs` fails the build on a `crate::md` path below `src/html` and on a `crate::html` path below `src/md`. Code that both use stays outside the two folders, as does the code that runs both.
-- Test code goes at the bottom of the file under test in a `#[cfg(test)] mod tests { }` block when practical, and otherwise in `foo-tests.rs` beside it, wired with `#[path = "foo-tests.rs"] mod tests;`. A big test file may split by topic into siblings named after it, `foo-tests-topic.rs`. Top-level `tests/` trees follow Cargo's conventions.
-- Pseudo-random test input comes only from a fixed seed that the failure prints. Temporary directory names come from the test's name, the process id, and a counter.
-- Code written before these rules keeps its layout until its own pass: the `*_tests.rs` test modules that `src/main.rs` declares, and the tests that take their temporary folders from `tempfile`.
+Use John Ousterhout’s idea of **deep modules** from *A Philosophy of Software Design*. A deep module hides substantial complexity behind a simple interface. An agent can replace an implementation locally. Changing a public contract can require edits in every caller.
+
+**What must a caller know? What could the crate hide?** Use those questions to decide what belongs in the human report. Counts alone cannot measure depth.
+
+## HTML for the architect
+
+- List facades first on the workspace overview. Alphabetize each group. Give every crate the same public interface view.
+- Follow public paths through modules, aliases, and re-exports. Show the name a caller can use and trace it to its definition. A `pub` item inside a private module can be reachable through a re-export. Written visibility alone is insufficient.
+- Show the public contract, including fields, variants, methods, trait requirements, and documentation. Omit private behavior and function bodies. Show which crates depend on which others and the public types they share.
+- Keep one self-contained HTML file. Give each crate an overview and each type its own page. Identify the Rust kind and name, then separate access, derives, and explicit trait implementations. Alphabetize sidebar entries and synopsis tables within each group. Put full signatures, documentation, and source locations below in source order.
+- Show one level of private and restricted fields in separate tables with a 10% gray background. Link public types only. Never expand private types or list their methods.
+- In signatures write `T&` and `T mut&`, omit `&self`, mark `&mut self` with trailing `mut`, and reserve `static` for functions without a receiver.
+- Use the source’s own words. Never invent a summary or fill in missing documentation. Make every declaration traceable to a file and line. Explain counts and notation where readers encounter them.
+- Keep the public review separate from **Full outline**, which retains the module and facade views. Check light and dark themes. Default to the operating system preference. Update [the reference](REFERENCE.md) as behavior changes.
+
+## Markdown for the model
+
+- Preserve the broader analysis, including private declarations, comments, cross-crate uses, and body facts. Never apply the HTML visibility filter to the shared model. Keep signatures and shapes readable as one line of Rust without bodies.
+- Treat leads as evidence to verify. An item with no observed uses may still have callers. Keep lead IDs and the glossary in `tools/vibelight.md` synchronized.
+- After the timestamp, each line is a JSON record. For record changes, update the writer in `src/md/slop.rs` or its submodules, the schema checks in `src/md/slop/check.rs`, and the goldens together. Markdown goldens omit links and the header’s `root`, and use zero for source lines.
+
+## Protect the output contracts
+
+- Keep output deterministic. Markdown can depend on the whole run. An HTML page depends only on its own crate and those it links to or draws declarations from.
+- Keep `src/html` and `src/md` independent. Shared analysis and orchestration live outside both. `build/structure.rs` enforces the separation.
+- Pin rendering choices with golden tests. Treat `tests/it/review-expected.html`, `expected.html` and `expected.md` as specifications. Change them only for intentional output changes, review the diffs, and include them in the same commit. Never regenerate them just to silence a failure.
+
+## Repository conventions
+
+- Keep one domain concept per file. Split by responsibility, regardless of length.
+- Use `foo.rs` and `foo/bar.rs`. Never use `mod.rs`, inline production modules, or modules with a single non-test child. Merge that child or make it a peer. Reserve `#[path]` for tests and the shared `build/structure.rs`.
+- Put unit tests in a trailing `#[cfg(test)] mod tests` or a sibling `foo-tests.rs` included with `#[path]`. Split large suites into `foo-tests-topic.rs` siblings. Follow Cargo conventions under `tests/`. Leave legacy layouts alone until their own pass.
+- Use fixed random seeds and print the seed on failure. Name temporary directories with the test name, process ID, and a counter. Existing `tempfile` tests may stay.
+- When executing a plan, copy it to `plans/YYYY-MM-DD-short-name.plan.md` using one to three kebab-case words. At completion mark its todos `completed` and add a short Outcome section.
+- Never create a topical branch or a merge commit. Work on the current branch unless directed to an existing one. Integrate by fast-forward only. Stop on divergence unless explicitly authorized to rebase or squash.
+- Push branches only when asked. Leave tagging to the human. Never push a tag, move `nightly`, or create a release that tags a commit. Version tags trigger publication to crates.io.

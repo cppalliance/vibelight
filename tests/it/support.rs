@@ -273,7 +273,7 @@ pub(crate) fn data_block(file: &str) -> Value {
 
 /// Undoes the packing of a page or of the search index: base64 of a zlib
 /// stream of UTF-8.
-fn unpack(text: &str) -> String {
+pub(crate) fn unpack(text: &str) -> String {
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&base64(text))
         .expect("the data is a zlib stream");
     String::from_utf8(raw).expect("the data is UTF-8")

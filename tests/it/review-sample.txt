@@ -1,0 +1,23 @@
+//! Store a value.
+mod inner {
+    struct Hidden { nested_secret: bool }
+
+    /// A store. More detail follows.
+    #[derive(Clone)]
+    pub struct Store {
+        backend: Hidden,
+        /// A public value.
+        pub value: u32,
+    }
+
+    impl Store {
+        /// Reads the value.
+        pub fn read(&self) -> u32 { self.value }
+        fn private_method(&self) {}
+        /// Changes the value.
+        pub fn change(&mut self, input: &mut u32) {}
+        /// Uses the default backend.
+        pub fn new() -> Self { todo!() }
+    }
+}
+pub use inner::Store;

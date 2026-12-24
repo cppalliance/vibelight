@@ -10,6 +10,7 @@ mod folders;
 mod goldens;
 mod leads;
 mod links;
+mod review;
 mod stamp;
 mod structure;
 mod subcommand;

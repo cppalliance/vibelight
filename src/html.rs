@@ -10,6 +10,7 @@ mod legend;
 pub(crate) mod order;
 pub(crate) mod render_html;
 mod render_style;
+pub(crate) mod review;
 pub(crate) mod root_page;
 mod wrap;
 

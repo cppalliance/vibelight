@@ -13,6 +13,7 @@ use miniz_oxide::deflate::{CompressionLevel, compress_to_vec_zlib};
 
 use crate::html::render_html::Anchors;
 use crate::html::render_style::STYLE;
+use crate::html::review::Report;
 use crate::stamp;
 
 /// The app, which the file holds in its last script element.
@@ -40,7 +41,13 @@ pub(crate) struct Page<'a> {
 /// beside its packed content, which holds the stamp's placeholder. A page
 /// whose content is the same as in `old`, the file a run left, keeps its
 /// old stamp, so a run that changes nothing leaves the file alone.
-pub(crate) fn file(stamp: &str, pages: &[Page<'_>], search: &str, old: Option<&str>) -> String {
+pub(crate) fn file(
+    stamp: &str,
+    pages: &[Page<'_>],
+    search: &str,
+    review: &Report,
+    old: Option<&str>,
+) -> String {
     let kept = old.map(old_pages).unwrap_or_default();
     let mut out = String::new();
     let _ = writeln!(out, "{}", stamp::html_comment(stamp));
@@ -48,11 +55,15 @@ pub(crate) fn file(stamp: &str, pages: &[Page<'_>], search: &str, old: Option<&s
     out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
     out.push_str("<title>Outlines</title>\n<style>\n");
     out.push_str(STYLE);
+    out.push_str(include_str!("review.css"));
     out.push_str("</style>\n</head>\n<body>\n");
     out.push_str("<noscript>The outlines need JavaScript.</noscript>\n");
     out.push_str(DATA_OPEN);
-    let _ = writeln!(out, "\n{{\"search\":{},\n\"pages\":[", json(&pack(search)));
+    let _ = writeln!(out, "\n{{\"reviewSearch\":{},", json(&pack(&review.search)));
+    let _ = writeln!(out, "\"search\":{},\n\"pages\":[", json(&pack(search)));
     for (i, page) in pages.iter().enumerate() {
+        let public = review.pages.get(i).map_or("", String::as_str);
+        let _ = write!(out, "{{\"review\":{},", json(&pack(public)));
         let data = pack(&stamp::mask(page.content));
         let page_stamp = match kept.get(page.stem) {
             Some((old_stamp, old_data)) if *old_data == data => old_stamp.as_str(),
@@ -60,7 +71,7 @@ pub(crate) fn file(stamp: &str, pages: &[Page<'_>], search: &str, old: Option<&s
         };
         let _ = writeln!(
             out,
-            "{{\"stem\":{},\"title\":{},\"stamp\":{},\"data\":{}}}{}",
+            "\"stem\":{},\"title\":{},\"stamp\":{},\"data\":{}}}{}",
             json(page.stem),
             json(page.title),
             json(page_stamp),
@@ -208,7 +219,13 @@ mod tests {
             title: "a <b>",
             content: &alpha,
         }];
-        let file = file("2026-01-01T00:00:00Z", &pages, "{}", None);
+        let file = file(
+            "2026-01-01T00:00:00Z",
+            &pages,
+            "{}",
+            &Report::default(),
+            None,
+        );
         assert!(file.starts_with("<!-- Updated 2026-01-01T00:00:00Z -->\n<!DOCTYPE html>\n"));
         assert!(file.contains(STYLE));
         assert!(file.ends_with(&format!("<script>\n{SCRIPT}</script>\n</body>\n</html>\n")));
@@ -242,19 +259,25 @@ mod tests {
             ("same", content(first, "<p>x</p>\n")),
             ("edited", content(first, "<p>x</p>\n")),
         ];
-        let old = file(first, &pages(&before), "{}", None);
+        let old = file(first, &pages(&before), "{}", &Report::default(), None);
         let after = [
             ("same", content(later, "<p>x</p>\n")),
             ("edited", content(later, "<p>y</p>\n")),
         ];
-        let data = data(&file(later, &pages(&after), "{}", Some(&old)));
+        let data = data(&file(
+            later,
+            &pages(&after),
+            "{}",
+            &Report::default(),
+            Some(&old),
+        ));
         assert_eq!(data["pages"][0]["stamp"], first);
         assert_eq!(data["pages"][1]["stamp"], later);
         let rerun = [
             ("same", content(later, "<p>x</p>\n")),
             ("edited", content(later, "<p>x</p>\n")),
         ];
-        let unchanged = file(later, &pages(&rerun), "{}", Some(&old));
+        let unchanged = file(later, &pages(&rerun), "{}", &Report::default(), Some(&old));
         assert_ne!(unchanged, old, "the first line holds the run's stamp");
         assert_eq!(stamp::mask(&unchanged), stamp::mask(&old));
     }

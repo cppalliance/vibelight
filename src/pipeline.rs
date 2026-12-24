@@ -16,7 +16,7 @@ use crate::config::Plan;
 use crate::html::document::Document;
 use crate::html::layout::Block;
 use crate::html::render_html::Anchors;
-use crate::html::{browse, document, facade_page, layout, order, render_html, root_page};
+use crate::html::{browse, document, facade_page, layout, order, render_html, review, root_page};
 use crate::inputs::{self, Chosen};
 use crate::md::slop::{AnalysisTarget, RenderInput};
 use crate::md::{leads, slop};
@@ -251,6 +251,7 @@ pub(crate) fn outline(chosen: &Chosen, plan: &Plan, stamp: &str) -> Result<Outco
         entries: &entries,
         unused: &unused,
     };
+    let review = review::render(&overview, &owners, &analyzed.surfaces, &kinds);
     let content = root_page::fragment(&overview, stamp);
     let overview = browse::Page {
         stem: browse::INDEX,
@@ -267,7 +268,7 @@ pub(crate) fn outline(chosen: &Chosen, plan: &Plan, stamp: &str) -> Result<Outco
     let path = html_dir.join(browse::FILE);
     let old = fs::read_to_string(&path).ok();
     let search = browse::search(&run, &api);
-    let text = browse::file(stamp, &pages, &search, old.as_deref());
+    let text = browse::file(stamp, &pages, &search, &review, old.as_deref());
     outcome.files.push((path, text));
     Ok(outcome)
 }

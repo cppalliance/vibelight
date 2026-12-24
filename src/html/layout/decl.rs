@@ -625,7 +625,11 @@ fn special_line(special: &Special, name: &str) -> Line {
 /// Returns a member's entry, with a `reaches` line above it when it reaches
 /// less than its visibility gives and its type's note, `shown`, says
 /// otherwise.
-fn member_entry(krate: &Crate, member: &Member, shown: Option<Access>) -> Entry {
+pub(in crate::html) fn member_entry(
+    krate: &Crate,
+    member: &Member,
+    shown: Option<Access>,
+) -> Entry {
     let refs = &krate.refs;
     let attrs_above = matches!(member.kind, MemberKind::Type(_) | MemberKind::Const { .. });
     let (mut lines, repeats) = above(&member.meta, 4, member.loc, attrs_above);
@@ -700,7 +704,7 @@ fn member_entry(krate: &Crate, member: &Member, shown: Option<Access>) -> Entry 
     }
 }
 
-fn variant_entry(variant: &Variant, refs: &[TypeRef]) -> Entry {
+pub(in crate::html) fn variant_entry(variant: &Variant, refs: &[TypeRef]) -> Entry {
     let (mut lines, repeats) = above(&variant.meta, 4, variant.loc, true);
     let name = Span::Name(variant.name.clone(), variant.loc);
     let discriminant = variant

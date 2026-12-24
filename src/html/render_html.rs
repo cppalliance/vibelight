@@ -697,9 +697,17 @@ impl Page<'_> {
                             continue;
                         }
                     }
+                    // Public pages have their own set of reachable anchors. A
+                    // reference into a private type must stay plain text.
+                    let (decls, values) = self
+                        .api
+                        .and_then(|(_, own)| self.run.get(own))
+                        .map_or((&self.doc.decl_ids, &self.doc.value_ids), |page| {
+                            (&page.ids, &page.values)
+                        });
                     let local = match reach {
-                        Some(Reach::Decl(target)) => self.doc.decl_ids.get(target),
-                        Some(Reach::Value(value)) => self.doc.value_ids.get(&value),
+                        Some(Reach::Decl(target)) => decls.get(target),
+                        Some(Reach::Value(value)) => values.get(&value),
                         None => None,
                     };
                     match (local, reference.foreign) {
