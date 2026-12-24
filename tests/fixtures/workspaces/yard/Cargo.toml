@@ -1,0 +1,3 @@
+[workspace]
+members = ["meter", "dock", "billing", "display"]
+resolver = "2"

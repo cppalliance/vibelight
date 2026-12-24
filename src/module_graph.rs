@@ -14,13 +14,15 @@ use crate::census::Context;
 use crate::model::{ItemKind, ModId, Reach};
 
 /// The items one module uses from another.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ModEdge {
     /// How many distinct items the uses name.
     pub(crate) items: usize,
     /// Whether a resolved use backs the edge, not only qualified paths of
     /// the census.
     pub(crate) resolved: bool,
+    /// A definition behind this edge, preferring a resolved use.
+    pub(crate) example: ItemRef,
 }
 
 /// For each target and module, the other modules whose items it uses. A
@@ -30,7 +32,7 @@ pub(crate) type Graph = Vec<Vec<BTreeMap<ModId, ModEdge>>>;
 /// Builds each target's module graph from the run's observed uses: the
 /// uses in production code of the item's own target, doc links left out.
 pub(crate) fn build(run: &AnalysisRun<'_>) -> Graph {
-    type Used = (BTreeSet<ItemRef>, bool);
+    type Used = BTreeMap<ItemRef, bool>;
     let mut edges: Vec<BTreeMap<(ModId, ModId), Used>> = vec![BTreeMap::new(); run.krates.len()];
     for u in &run.uses {
         let t = u.item.target;
@@ -46,17 +48,22 @@ pub(crate) fn build(run: &AnalysisRun<'_>) -> Graph {
         if encloses(krate, from, to) || encloses(krate, to, from) {
             continue;
         }
-        let entry = edges[t].entry((from, to)).or_default();
-        entry.0.insert(u.item.item);
-        entry.1 |= !matches!(u.kind, UseKind::Qualified(_));
+        let used = edges[t].entry((from, to)).or_default();
+        *used.entry(u.item.item).or_default() |= !matches!(u.kind, UseKind::Qualified(_));
     }
     (edges.into_iter().zip(run.krates))
         .map(|(edges, krate)| {
             let mut out = vec![BTreeMap::new(); krate.modules.len()];
-            for ((from, to), (used, resolved)) in edges {
+            for ((from, to), used) in edges {
+                let (&example, &resolved) = used
+                    .iter()
+                    .find(|&(_, resolved)| *resolved)
+                    .or_else(|| used.first_key_value())
+                    .expect("each module edge has at least one use");
                 let edge = ModEdge {
                     items: used.len(),
                     resolved,
+                    example,
                 };
                 out[from].insert(to, edge);
             }

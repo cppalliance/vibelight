@@ -51,8 +51,12 @@ pub(super) fn render(
     if !matches!(input.target_kind, TargetKind::Lib) {
         out.push_str("Visibility is local to this target. No library exports were computed.\n\n");
     }
-    out.push_str("The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields.\n\n");
-    out.push_str("| Module | Access | API | Other declarations | Evidence |\n| --- | --- | --- | --- | --- |\n");
+    out.push_str("The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields.");
+    let guide_at = out.len();
+    out.push_str("\n\n");
+    out.push_str(
+        "| Module | Access | API | Internal | Evidence |\n| --- | --- | --- | --- | --- |\n",
+    );
 
     // One index row per module. Counting these rows first means ranges need
     // no fixpoint iteration, even when the prompt changes length.
@@ -61,16 +65,20 @@ pub(super) fn render(
     let mut body = String::new();
     paths(&mut body, records);
     next += body.lines().count();
-    for (section, title) in [api_title, "Other declarations", "Implementation and uses"]
-        .into_iter()
-        .enumerate()
+    for (section, title) in [
+        api_title,
+        "Internal declarations",
+        "Implementation and uses",
+    ]
+    .into_iter()
+    .enumerate()
     {
         let mut started = false;
         for group in entries.chunk_by(|a, b| a.module == b.module) {
             let module = group[0].module;
             let path = module_path(krate, module);
             let block = if section == 2 {
-                evidence(group)
+                evidence(group, target)
             } else {
                 declarations(group, &path, section == 0)
             };
@@ -81,6 +89,12 @@ pub(super) fn render(
                 let start = body.len();
                 let _ = writeln!(body, "## {title}\n");
                 if section == 2 {
+                    if target.run.graph[target.target]
+                        .iter()
+                        .any(|edges| !edges.is_empty())
+                    {
+                        body.push_str("Each arrow shows one example used from another module and its definition site. A lexical edge relies on path matches alone.\n\n");
+                    }
                     body.push_str("Body sizes count statements and tokens. For example, `3/40` means three statements and forty tokens. Direct callers can omit method calls and indirect uses.\n\n");
                 }
                 next += body[start..].lines().count();
@@ -121,8 +135,22 @@ pub(super) fn render(
     }
     out.push('\n');
     out.push_str(&body);
-    references(&mut out, records);
+    // Record the sections as we emit them. Comments and strings may contain
+    // apparent headings, so never infer navigation from rendered source.
+    let mut sections = references(&mut out, records);
+    let start = out.len();
     leads(&mut out, records);
+    if out.len() > start {
+        sections.push(("Automated leads", out[start..].lines().count()));
+    }
+    let mut guide = String::new();
+    for (title, lines) in sections {
+        let slug = title.to_ascii_lowercase().replace(' ', "-");
+        let end = next + lines - 2;
+        let _ = write!(guide, " · [{title} {next}–{end}](#{slug})");
+        next += lines;
+    }
+    out.insert_str(guide_at, &guide);
     out.truncate(out.trim_end().len());
     out.push('\n');
     out
@@ -200,7 +228,7 @@ pub(super) fn supporting(key: &str) -> bool {
     )
 }
 
-fn evidence(group: &[Entry]) -> String {
+fn evidence(group: &[Entry], target: super::AnalysisTarget<'_>) -> String {
     let mut text = String::new();
     for entry in group {
         let r = &entry.records[0];
@@ -229,6 +257,9 @@ fn evidence(group: &[Entry]) -> String {
             let _ = write!(text, " | {}", detail(key, value));
         }
         text.push('\n');
+        if r.field("k") == Some("mod") {
+            super::architecture::dependency_examples(&mut text, target, entry.module);
+        }
         for c in r.list("comments") {
             if let Some(line) = c.get("line") {
                 let _ = writeln!(text, "  line {}  {}", line.plain(), c.required("text"));
@@ -245,7 +276,8 @@ fn evidence(group: &[Entry]) -> String {
     out
 }
 
-fn references(out: &mut String, records: &[Node]) {
+fn references(out: &mut String, records: &[Node]) -> Vec<(&'static str, usize)> {
+    let mut sections = Vec::new();
     for (kind, title) in [
         ("deps", "Module dependencies"),
         ("external", "External references"),
@@ -294,10 +326,13 @@ fn references(out: &mut String, records: &[Node]) {
             block.push('\n');
         }
         if !block.is_empty() {
+            let start = out.len();
             let _ = writeln!(out, "## {title}\n");
             fence(out, "text", &block);
+            sections.push((title, out[start..].lines().count()));
         }
     }
+    sections
 }
 
 fn leads(out: &mut String, records: &[Node]) {
@@ -320,6 +355,10 @@ fn leads(out: &mut String, records: &[Node]) {
             code(r.required("id")),
             r.required("mode")
         );
+        let cycle = r.field("id") == Some("module-cycle");
+        if cycle {
+            out.push_str("Follow the counts in [Module dependencies](#module-dependencies), then check the example symbols in each module’s Evidence column.\n\n");
+        }
         let mut block = String::new();
         for r in group {
             let _ = writeln!(
@@ -327,7 +366,9 @@ fn leads(out: &mut String, records: &[Node]) {
                 "{}",
                 r.get("subjects").expect("lead subjects").plain()
             );
-            let _ = writeln!(block, "  {}", r.required("evidence"));
+            if !cycle || r.get("count").is_some() {
+                let _ = writeln!(block, "  {}", r.required("evidence"));
+            }
             if let Some(locs) = r.get("locs") {
                 let _ = writeln!(block, "  {}", locs.plain());
             }

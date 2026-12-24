@@ -60,15 +60,19 @@ Press `/` to search. The report follows your system theme unless you choose **Li
 
 ## Give the model a different job
 
-Give an agent one **`.vibelight/md/<target>.md`** file and ask it to carry out the review. The [opening prompt](src/md/review.md) asks it to try two callers’ jobs. What happens on success? What should each caller do after a failure? Could a caller break a promise without doing anything Rust forbids?
+Give an agent one **`.vibelight/md/<target>.md`** file. The [opening prompt](src/md/review.md) asks it to read the same evidence twice.
 
-You can follow the same review yourself. Read the public names, signatures and comments first. Follow a re-export to its definition. When a promise seems unclear, use the module table to jump to private declarations, observed callers and facts about the implementation. Automated leads come last.
+**Use it.** What does the caller have to remember? Try a successful operation, a failure and a retry. For a command-line tool, the files it writes and the errors it reports are part of its interface.
 
-Ask for a ranked list of changes. Each one should name the caller’s problem, point to the source, describe the edit and migration, and give a test with an expected result. A missing guarantee may take one sentence and a test to fix. A convenience method needs a reason to exist.
+**Change it.** Suppose the grace period for a parking charge changes from fifteen minutes to ten. Where would you make that edit? What else would have to change to keep the promise on the printed ticket?
 
-For a **workspace review**, run `cargo vibelight` in the repository you want to review. Attach the [companion prompt](tools/vibelight.md) to your coding agent there and ask it to **follow the prompt**. No crate list is needed.
+The second question can lead out of the crate. For a **workspace review**, run `cargo vibelight` in the repository, attach [the companion prompt](tools/vibelight.md) to your coding agent there and ask it to **follow the prompt**. No crate list is needed.
 
-The prompt reads `.vibelight/md/index.md` and gives each indexed file its own reviewer, including followed dependencies. Up to five reviewers run at once. Each time one finishes, the next starts. You get one Cleanup Plan with verified changes, migrations and tests. The review leaves the repository untouched.
+The prompt assigns one reviewer to each file in `.vibelight/md/index.md`, including followed dependencies. Up to five reviewers work at once. As each finishes, the next starts. Reviewers send back questions about shared responsibilities. The coordinator follows those questions across the workspace and checks for decisions everyone missed.
+
+Consider a gate that quotes the price and a billing service that calculates it again. Both pass their tests today. Change the grace period in just one place and the invoice disagrees with the ticket. Meanwhile, a queue number and a printed price may both be called `Ticket` and have every reason to stay separate.
+
+You get one Cleanup Plan with evidence, migrations and tests. The review leaves your repository untouched by default. See [a worked example of the architectural questions](research/yard-architecture.md).
 
 The [library review guide](review%20guide.md) explains the principles behind both workflows. For scripts that read the previous schema, run `cargo vibelight --markdown-format jsonl`.
 

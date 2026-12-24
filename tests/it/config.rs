@@ -162,8 +162,12 @@ fn a_repository_without_a_config_gets_one_that_chooses_its_crates() {
             "{index}"
         );
     }
+    let (uses, architecture) = index.split_once("\n## Architecture\n").unwrap();
     assert!(
-        index.ends_with(
+        architecture.contains("`beta::parts::Gauge` (`src/lib.rs:7`) used by `alpha`, `facade`")
+    );
+    assert!(
+        uses.ends_with(
             "re-exports the item by name, else for the crate that declares it.\n\n\
              - `alpha` uses `beta` (2 items), `delta` (1 item), `gamma` (1 item); \
              used by `facade` (2 items); instability 0.75\n\

@@ -4,11 +4,11 @@
 
 Source root `../../crates/alpha` · directory `crates/alpha`
 
-The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields.
+The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields. · [External references 103–110](#external-references) · [Automated leads 112–165](#automated-leads)
 
-| Module | Access | API | Other declarations | Evidence |
+| Module | Access | API | Internal | Evidence |
 | --- | --- | --- | --- | --- |
-| `crate` | root | [51–85](#api-0) | — | [91–97](#evidence-0) |
+| `crate` | root | [55–89](#api-0) | — | [95–101](#evidence-0) |
 
 ## Public paths
 

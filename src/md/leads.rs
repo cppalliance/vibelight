@@ -39,6 +39,16 @@ pub(crate) enum Mode {
     Lexical,
 }
 
+impl Mode {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Resolved => "resolved",
+            Self::DirectSyntax => "direct-syntax",
+            Self::Lexical => "lexical",
+        }
+    }
+}
+
 /// The blind spots a lead may name, sorted.
 const LIMITS: [&str; 7] = [
     "cfg-selection",

@@ -2,6 +2,7 @@
 //! Keep the presentation independent of what the analysis retains. The JSON
 //! Lines writer splits large records only after the Markdown writer branches off.
 
+mod architecture;
 #[cfg(test)]
 mod check;
 mod contract;
@@ -12,6 +13,8 @@ mod markdown;
 mod prose;
 mod split;
 mod wire;
+
+pub(crate) use architecture::workspace_evidence;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::{AnalysisRun, ItemId, ItemRef};
-use crate::md::leads::{Lead, Mode};
+use crate::md::leads::Lead;
 use crate::md::slop::facts::{module_path, sort_paths, subject, texts_by_decl};
 use crate::md::slop::items::under;
 use crate::md::slop::split::Node;
@@ -37,14 +37,9 @@ pub(crate) fn leads(outline: &Outline<'_>, leads: &[Lead]) -> Vec<Node> {
                     outline.loc(at.target, loc)
                 })
                 .collect();
-            let mode = match lead.mode {
-                Mode::Resolved => "resolved",
-                Mode::DirectSyntax => "direct-syntax",
-                Mode::Lexical => "lexical",
-            };
             let mut obj = Obj::new("lead");
             obj.str("id", lead.id)
-                .str("mode", mode)
+                .str("mode", lead.mode.label())
                 .strs(
                     "subjects",
                     (lead.subjects.iter()).map(|s| subject(run, t, s.target, &s.path)),

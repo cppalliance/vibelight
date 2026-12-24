@@ -238,9 +238,9 @@ pub(crate) fn outline(
                 message: warning.message.clone(),
             }));
     }
-    outcome
-        .files
-        .push((markdown.join(index::FILE), index::render(&entries)));
+    let mut catalog = index::render(&entries);
+    catalog.push_str(&analyzed.workspace_evidence);
+    outcome.files.push((markdown.join(index::FILE), catalog));
     let name = chosen.base.file_name().map_or_else(
         || "Outlines".to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -280,6 +280,8 @@ pub(crate) fn outline(
 
 /// What the analysis of a run yields beside the HTML.
 struct Analyzed {
+    /// Cross-target comparisons and cycle leads for the Markdown index.
+    workspace_evidence: String,
     /// Each target's markdown, in target order.
     texts: Vec<String>,
     /// How many items the spelling records name.
@@ -370,6 +372,7 @@ fn analyze(
         .map(|t| access::stamps(&run, t))
         .collect();
     let users = module_graph::users(&run);
+    let workspace_evidence = slop::workspace_evidence(&run, &users, &leads);
     let analysis::AnalysisRun {
         surfaces,
         graph,
@@ -377,6 +380,7 @@ fn analyze(
         ..
     } = run;
     Ok(Analyzed {
+        workspace_evidence,
         texts,
         spelled,
         notes: found.notes,

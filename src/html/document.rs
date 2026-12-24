@@ -1219,6 +1219,7 @@ mod tests {
             let edge = ModEdge {
                 items,
                 resolved: true,
+                example: crate::analysis::ItemRef::Module(at(to)),
             };
             graph[at(from)].insert(at(to), edge);
         }

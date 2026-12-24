@@ -8,6 +8,27 @@ use crate::support::{fixture_names, fixtures, input_of, lines, run, vibelight_de
 
 fn check_ranges(text: &str) {
     let lines: Vec<_> = text.lines().collect();
+    let guide = lines
+        .iter()
+        .find(|line| line.starts_with("The table links"))
+        .expect("outline table guide");
+    for section in guide.split(" · ").skip(1) {
+        let (caption, anchor) = section
+            .strip_prefix('[')
+            .expect("opening link bracket")
+            .strip_suffix(')')
+            .expect("closing link parenthesis")
+            .split_once("](#")
+            .expect("section link");
+        let (title, range) = caption.rsplit_once(' ').expect("section label and range");
+        let (first, last) = range.split_once('–').expect("inclusive section range");
+        let from = first.parse::<usize>().expect("first section line");
+        let to = last.parse::<usize>().expect("last section line");
+        assert_eq!(lines[from - 1], format!("## {title}"));
+        assert_eq!(anchor, title.to_ascii_lowercase().replace(' ', "-"));
+        assert!(lines[to - 1].starts_with("```"));
+        assert!(to == lines.len() || lines[to + 1].starts_with("## "));
+    }
     let mut checked = 0;
     for row in lines.iter().filter(|line| line.starts_with("| `")) {
         let cells: Vec<_> = row.trim_matches('|').split('|').map(str::trim).collect();

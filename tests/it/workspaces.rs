@@ -310,8 +310,13 @@ fn a_function_re_exported_twice_links_to_the_crate_that_defines_it() {
         "a doc link to a name that front's API shows goes to its heading on front's page"
     );
     let index = fs::read_to_string(markdown(&repo.join("out")).join("index.md")).unwrap();
+    let (uses, architecture) = index.split_once("\n## Architecture\n").unwrap();
     assert!(
-        index.ends_with(
+        !architecture.contains("### Public names defined"),
+        "{index}"
+    );
+    assert!(
+        uses.ends_with(
             "- `front` uses `relay` (4 items); instability 1.00\n\
              - `origin` used by `relay` (6 items); instability 0.00\n\
              - `relay` uses `origin` (6 items); used by `front` (4 items); instability 0.50\n"

@@ -1,6 +1,7 @@
 //! Integration tests: run the vibelight binary and compare with the goldens.
 
 mod anchors;
+mod architecture;
 mod arrange;
 mod browse;
 mod cli;

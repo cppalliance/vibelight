@@ -20,6 +20,8 @@ Use John Ousterhout’s idea of **deep modules** from *A Philosophy of Software 
 
 ## Markdown for the model
 
+- Keep one outline per target. Test it as a caller and as a maintainer, including for binaries. Compare responsibilities across targets after local reviews. Keep questions separate from verified changes and retain evidence that justifies distinct designs.
+- Keep the job list at the start of the Markdown index. Put architecture evidence after the list. Respect analysis identities, evidence modes and suppression. Exercise the [Yard comparison](research/architecture-review.md) when changing this workflow.
 - Let a reader rehearse the public API before seeing possible problems. Show public names, definition paths, signatures and documentation together. A change should prevent a specific mistake or repeated decision and include a migration and a test.
 - Keep private declarations, comments, cross-crate uses and body facts available for verification. Never apply the HTML visibility filter to the shared model. Preserve the Rust declaration without bodies. Fold long signatures at natural boundaries for display. Keep source text separate from review instructions and prevent embedded Markdown from creating navigation or active links.
 - Each target starts with a timestamp, the outline marker and the standalone review prompt embedded from [src/md/review.md](src/md/review.md). Try changes against both [Dispatch](research/dispatch-review.md) and [Parcel](research/parcel-review.md). A lead needs verification. Missing uses cannot rule out external callers. Keep IDs and the glossary in `tools/vibelight.md` synchronized.

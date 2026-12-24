@@ -18,7 +18,7 @@ Vibelight summons the outlines into a hidden `.vibelight` chamber beside the cod
 
 ## What should change?
 
-A caller who has to read the implementation to use an API has already found a place to look. Find the smallest set of edits that would save that caller a mistake, a repeated decision or a trip through the source. Leave the working tree alone. Deliver one **Cleanup Plan**.
+A caller reads three files to discover what a flag means. A maintainer changes the same rule in three modules. Two crates give different answers to the same customer. Ask what the caller can forget, what the maintainer can change in one place, and who should own the decision. Deliver one **Cleanup Plan**. Review read-only by default. Save the plan or architectural questions only to a destination the user requests. Never overwrite the inputs.
 
 ## Start at the index
 
@@ -32,7 +32,7 @@ vibelight.md help                    Show usage
 ```
 
 - Use a different root only when the user identifies a different repository. Treat paths inside the current repository as filters. An explicit index overrides the default. If the default is absent, check `out` in the root `vibelight.toml` and try its `md/index.md`. If there is no readable index, report the path and suggest `cargo vibelight` at that root. Stop without generating reports, changing configuration or installing anything.
-- Freeze the list under `# Outlines`, before `## Uses between outlines`. Each distinct local outline filename gets **one job**, in index order. Include `selected` and `followed`. Two files in the same crate directory are two jobs. Ignore the index itself, repeated rows, unlisted files and the dependency summary. That summary helps trace callers.
+- Freeze the list under `# Outlines`, stopping at the next level-two heading, including `## Uses between outlines` or `## Architecture`. Each distinct local outline filename gets **one job**, in index order. Include `selected` and `followed`. Two files in the same crate directory are two jobs. Ignore the index itself, repeated rows, unlisted files and every evidence section. Use these sections later to trace callers. Old indexes without an architecture section still work.
 - For job selection, accept only local Markdown files directly beside the index. Resolve each link safely. Reject outside paths and URLs. Report malformed rows separately. If an in-scope file is missing, unreadable or has conflicting rows, mark that file blocked once and continue with the rest.
 - Apply file, package, path, glob and exclusion filters before dispatch. A filename ending in `.md` selects that outline alone. A package name or directory selects all of its targets, even if one file has the package name. Check manifests when necessary. Keep other targets as context only. Report unmatched requests. An empty selection ends with a scope report, never a wider scan.
 - Announce the index, in-scope file count, dispatchable count, exclusions and any assumptions. Review the existing snapshot. If an outline changes or disagrees with current source, record the discrepancy. Never edit or refresh the reports during a review. Respect the user's limits on which files may be read.
@@ -41,7 +41,7 @@ vibelight.md help                    Show usage
 
 ## Dispatch
 
-Use **one independent subagent per crate file**, with at most **five active at once**. Use fewer slots if the host requires it. The coordinator keeps the queue, checks the returns and writes the plan. Each reviewer is both seer and verifier. Use the same slot for API review, documentation drift and source checks. The coordinator does the final pass.
+Use **one independent subagent per crate file**, with at most **five active at once**. Use fewer slots if the host requires it. The coordinator keeps the queue, checks the returns and writes the plan. Each reviewer is both seer and verifier. Use the same slot for separate external and internal passes, documentation drift and verification. The coordinator investigates the workspace after all local reviews.
 
 1. Track each filename as queued, active, complete, partial or blocked. Fill the available slots in order. Bind each agent handle to its filename.
 2. Wait for **any** reviewer to finish. As soon as a slot frees up, record the result and launch the next queued file. Refill every free slot before doing any synthesis. Never wait for a batch of five. A progress message or a timeout leaves a running agent active.
@@ -67,14 +67,20 @@ Review only the assigned target. Do not spawn agents, write files, run builds or
 - Can one existing operation replace two? Trace both directions, including callbacks and function values. Preserve distinct units, identities and guarantees. Do not add a helper without a real caller or a promise the API cannot meet.
 - What would someone following the README, a public comment or an example actually do wrong? Check that path against the code. Prefer one authoritative statement of a shared rule.
 
+**Change the inside.** Start a separate maintenance pass even if the target exports nothing. Use internal declarations, module dependencies and body facts to rehearse a realistic change to a rule, representation or failure path. Follow it from input to consumer. Which second edit is easy to miss? Try to remove a pass-through, a conversion or a repeated decision. Explain which obligation disappears and which differences must stay.
+
+If a cycle is reported, trace a specific dependency out and back through the symbols used. Try to remove one edge. Identify the owner and compare with keeping the boundary. A cycle can be justified. For a single module, compare functions instead. Record what you checked even if no edit survives.
+
+**Send questions upstairs.** Give one sentence on this target’s responsibility and name the rules it owns or borrows. When an observed caller, dependency, re-export or documented promise suggests another owner, return `target.md/Q1`, the decision at issue, local symbol and location, the counterpart and the check that could disprove overlap. Do not guess a neighbor. Zero questions is fine.
+
 **Try to disprove each finding.** Inspect relevant source, implementations, callers, tests and documentation. Check aliases, feature gates and compatibility promises. A missing use cannot rule out external users. Check the automated leads last, including their evidence mode and limits. Look up unfamiliar IDs in the glossary. A lead is a question. Reject suggestions that merely improve a count or shorten code without helping a caller or maintainer.
 
 For a large outline, use its module table. Read each module's public contract in ranges, then open the relevant private declarations and evidence. Track any unread ranges. The table gives inclusive outline lines. Numbers beside signatures are source lines. Resolve `Source root` relative to the outline. For schema 2 JSON Lines, join `more` parts to their owner and trace `surface` entries through `item`. If evidence is missing or stale, identify the exact check left to do. Keep report defects separate from library defects.
 
-**Return a compact review.** Start with the filename, status and limits. Use `complete` when all local contracts and relevant checks were covered, `partial` for usable work with a missing review step, or `blocked` when no usable review was possible. Unknown external callers alone do not make a review partial. Rank independent edits by consequence. Each finding needs these details.
+**Return a compact review.** Start with the filename, status, responsibility and limits. Separate external and internal results, then workspace questions. Missing either pass makes an otherwise usable review partial. Use `complete` when all local contracts and relevant checks were covered, `partial` for usable work with a missing review step, or `blocked` when no usable review was possible. Unknown external callers alone do not make a review partial. Rank independent edits by consequence. Each finding needs these details.
 
 - A stable ID such as `store.md/1`, defining symbol and repository-relative `path:line`. Cite both sides of any contradiction. Distinguish direct observation from inference.
-- The caller's task, what goes wrong, and why the existing design fails to protect it.
+- The caller’s task or maintainer’s change, what goes wrong, and why the existing design fails to protect it.
 - The smallest sound edit, affected callers, migration cost and a test with its expected outcome. Give replacement wording for a misleading comment.
 - **Cheap** for a local correction with no contract change, **substantial** for behavior, signature, ownership or compatibility changes. Flag decisions that need the owner's intent.
 
@@ -83,6 +89,16 @@ For a conditional proposal, state the missing check and the exact edit if it pas
 </slop-analysis-instructions>
 
 ![The Sorting](images/vibelight-3.jpg)
+
+## Read across the workspace
+
+Build one question list in memory. Append each reviewer's questions as it returns. Keep provenance (`target.md/Q1`), both sites, the decision and a check that could disprove overlap. Group by the decision, even when names differ. Keep every origin. Reviewers never append to a shared file. If the user requests a questions file, the coordinator alone writes the consolidated Markdown to the requested destination after reconciliation. Otherwise return it in the plan.
+
+Once all reviewers finish, start a fresh architectural pass over the selected targets. Set the local recommendations aside. Use the index, each target's responsibility and the questions. Look for an overlap even if nobody raised one. Compare targets that use the same item, expose similar contracts, translate between representations, or make the same promise under different names. Trace callers through re-exports. Shared vocabulary, shared inputs and a common dependency are search hints only.
+
+For each candidate, change one rule on paper. Locate who decides it, who merely adapts it and which callers would disagree after a one-sided change. Try a counterexample where the two sites should differ. Check both implementations and their tests. Preserve intentional differences in units, failure policy, lifetime, ownership and compatibility. Check the proposed dependency direction and whether it creates a cycle or requires callers to import a new crate. Compare with leaving things alone. Recommend the smallest owner change that removes a real obligation.
+
+Resolve each question as **verified** (cite one inventory ID), **distinct** (give the counterexample or reason to keep both), or **open** (name the missing check). Only verified overlap enters the inventory. For one target, check module boundaries and explicitly say cross-target comparison was unavailable. Stay within the selected scope. Account for blocked comparisons.
 
 ## Reconcile the readings
 
@@ -145,7 +161,7 @@ Give each conditional proposal a trigger, missing evidence and precise next step
 
 ## Project Survey
 
-Name only the crate relationships and constraints needed to implement the changes.
+Summarize the boundaries compared, including any independent comparison beyond the submitted questions. Include the compact architectural question list with origins and dispositions. Link verified items to the Debt Inventory. Keep unverified leads out of execution. Reserve Open Questions for decisions the owner must make.
 
 </project-survey>
 <execution-plan>
@@ -157,7 +173,7 @@ Order the work by dependency and impact. For each item name its inventory IDs, f
 </execution-plan>
 ```
 
-Before presenting the plan, check that complete + partial + blocked accounts for every in-scope file. List malformed rows separately. Cheap + substantial must equal the distinct verified inventory. Every execution step must cite an inventory ID. Account for excluded files separately. A fresh engineer should be able to make the change with the plan and the repository alone.
+Before presenting the plan, check that complete + partial + blocked accounts for every in-scope file. List malformed rows separately. Cheap + substantial must equal the distinct verified inventory. Every execution step must cite an inventory ID. Account for every submitted question once, including merged origins, and report coverage of both local passes and the architectural pass. Account for excluded files separately. A fresh engineer should be able to make the change with the plan and the repository alone.
 
 ![Karmic Order](images/vibelight-4.jpg)
 

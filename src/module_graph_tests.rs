@@ -15,7 +15,14 @@ use crate::module_graph::{ModEdge, crates, used_by, users};
 fn maps(n: usize, edges: &[(ModId, ModId, usize, bool)]) -> Vec<BTreeMap<ModId, ModEdge>> {
     let mut out = vec![BTreeMap::new(); n];
     for &(m, other, items, resolved) in edges {
-        out[m].insert(other, ModEdge { items, resolved });
+        out[m].insert(
+            other,
+            ModEdge {
+                items,
+                resolved,
+                example: crate::analysis::ItemRef::Module(other),
+            },
+        );
     }
     out
 }
@@ -24,7 +31,13 @@ fn maps(n: usize, edges: &[(ModId, ModId, usize, bool)]) -> Vec<BTreeMap<ModId, 
 fn each_edge_shows_under_the_module_it_uses_with_its_item_count() {
     let graph = maps(4, &[(1, 2, 3, true), (1, 3, 1, false), (2, 3, 2, true)]);
     let users = used_by(&graph);
-    let turned = maps(4, &[(2, 1, 3, true), (3, 1, 1, false), (3, 2, 2, true)]);
+    // Reversing the lookup preserves the original symbol on each edge.
+    let turned = vec![
+        BTreeMap::new(),
+        BTreeMap::new(),
+        BTreeMap::from([(1, graph[1][&2])]),
+        BTreeMap::from([(1, graph[1][&3]), (2, graph[2][&3])]),
+    ];
     assert_eq!(users, turned);
     let fan_in: Vec<usize> = users.iter().map(BTreeMap::len).collect();
     let fan_out: Vec<usize> = graph.iter().map(BTreeMap::len).collect();
@@ -34,7 +47,11 @@ fn each_edge_shows_under_the_module_it_uses_with_its_item_count() {
 #[test]
 fn modules_that_use_each_other_are_each_others_users() {
     let graph = maps(3, &[(1, 2, 4, true), (2, 1, 1, false)]);
-    let turned = maps(3, &[(1, 2, 1, false), (2, 1, 4, true)]);
+    let turned = vec![
+        BTreeMap::new(),
+        BTreeMap::from([(2, graph[2][&1])]),
+        BTreeMap::from([(1, graph[1][&2])]),
+    ];
     assert_eq!(used_by(&graph), turned);
 }
 

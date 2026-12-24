@@ -151,6 +151,16 @@ When the production code of one outline uses items of another, a `## Uses betwee
 - `runvil_engine` uses `runvil_lua` (50 items), `runvil_types` (34 items); used by `runvil` (12 items); instability 0.67
 ```
 
+### Architecture in the Markdown index
+
+The job list ends at the first `##` heading after `# Outlines`. The optional **Architecture** section follows the list and any **Uses between outlines** section. It appears in both Markdown formats when there is evidence to compare.
+
+- **Items used by multiple targets** groups observed production users by the original definition, including uses through members and re-exports. The count can differ from the dependency totals above, which can credit a facade.
+- **Public names defined in multiple targets** compares the final names of public paths to locally defined types, traits, functions and values. Paths to the same definition in one target count once per name. Test support and re-exports from other targets do not create a second owner.
+- **Module cycle leads** lists modules in mutually reachable groups, including in binaries. `lexical` means at least one edge relies on qualified paths alone. `resolved` still needs source verification. The `quiet` configuration applies.
+
+The index shows up to 24 rows per group, largest first, and eight sites per row. It reports omissions. Each outline carries the detailed evidence. Matching names, shared users and cycles suggest comparisons. None establishes a defect.
+
 ## Browsing the HTML
 
 Open `.vibelight/index.html` directly in a browser with JavaScript enabled. The file contains the application, styles, compressed pages and search indexes. It works offline. **System** follows the operating system’s current theme, including changes while the report is open. Click the theme icon beside Search to cycle through **System** (monitor), **Light** (sun), and **Dark** (moon). The browser remembers your choice when local storage is available.
@@ -220,14 +230,18 @@ A section shows up only when it has something in it. Only the HTML file links ty
 
 ### Markdown review
 
-The per-target files in `md/` are standalone review prompts. Each starts with the update stamp and the `<!-- vibelight-outline -->` marker. VibeLight embeds [the review instructions](src/md/review.md) at compile time. A model can review one file without the workspace prompt. Give it source access to verify claims about behavior and callers. The workspace index remains a directory of targets.
+The per-target files in `md/` are standalone review prompts. Each starts with the update stamp and the `<!-- vibelight-outline -->` marker. VibeLight embeds [the review instructions](src/md/review.md) at compile time. A model can review one file without the workspace prompt. Give it source access to verify claims about behavior and callers. Each review covers both the external contract and the internal design. The external pass follows callers or invocations. The internal pass follows a maintenance change, even for a binary with no library exports.
 
-Read the module table as a map of the file. Each populated cell gives the first and last physical lines of one module’s section, including its heading. Count from the timestamp as line one. Select a range to jump to that section in a viewer that supports HTML anchors. The printed numbers also work in a text editor. The numbers at the left of Rust declarations are **source** lines. Resolve paths relative to the source root shown above the table, which is itself relative to the outline.
+For the whole workspace, give the agent [the companion prompt](tools/vibelight.md). One reviewer per target returns the two local results and any questions about ownership. The coordinator groups questions by decision, tests for overlap independently and records the outcome for each origin under **Project Survey**. A verified cause earns one inventory entry. Distinct responsibilities stay separate. Open investigations name the missing check.
+
+To keep a separate record, ask the coordinator to save the architectural questions to a path you specify, such as `.vibelight/architecture.md`. Only the coordinator writes that file. Without the request the list stays in the response. The generator never creates a questions file.
+
+Read the module table as a map of the file. Each populated cell gives the first and last physical lines of one module’s section, including its heading. The links above it give the same ranges for the dependency list, references and leads when present. Count from the timestamp as line one. Select a range to jump to that section in a viewer that supports HTML anchors. The printed numbers also work in a text editor. The numbers at the left of Rust declarations are **source** lines. Resolve paths relative to the source root shown above the table, which is itself relative to the outline.
 
 1. **Public paths** gives the names a caller can use. An arrow leads to the definition, which may live in a private module. A linked definition opens the API section of its defining module in another target’s Markdown file. Its source location belongs to that target. When available, the original documentation’s opening paragraph follows. A definition path may be private even when the import on the left is public.
 2. **Public API** groups declarations by defining module, source file and owner. Documentation follows the declaration. A short field or variant comment sits beside its name. Shapes include nonpublic fields so a reader can see construction restrictions. The access column describes the module itself. A private module can have a populated API column through re-exports. Binaries and standalone files have a **Visible declarations** section because they lack a library export map.
-3. **Other declarations** keeps internal types, functions and their comments. **Implementation and uses** gives the available evidence for both public and internal items. A size such as `3/40` means three statements and forty tokens. The following operations are observations from the body. The body itself stays out of the report. A list of direct callers covers resolved calls by path. Method syntax, indirect calls and callers outside the run may be missing.
-4. **Module dependencies**, **External references**, **Path spellings** and **Wire keys** appear when applicable. Dependency counts refer to distinct items. A spelling lists its observed uses and locations.
+3. **Internal declarations** keeps internal types, functions and their comments. **Implementation and uses** gives the available evidence for both public and internal items. A size such as `3/40` means three statements and forty tokens. The following operations are observations from the body. The body itself stays out of the report. A list of direct callers covers resolved calls by path. Method syntax, indirect calls and callers outside the run may be missing.
+4. **Module dependencies**, **External references**, **Path spellings** and **Wire keys** appear when applicable. Dependency counts refer to distinct items. Open the using module’s **Evidence** cell for one example per outgoing dependency. Each `→` names a symbol and gives its definition site when available. VibeLight prefers a resolved use. `[lexical]` marks an edge supported only by a qualified path match. Verify the call or reference in source. A spelling lists its observed uses and locations.
 5. **Automated leads** groups hypotheses by detector and evidence mode. Check each one against the contract, the source and the limits printed with it. The [companion prompt](tools/vibelight.md) contains the detector glossary.
 
 The marker `<!-- vibelight-markdown version="1" glossary="2" -->` identifies the layout and lead glossary. Rustdoc headings become labels within quotations. Examples and complex markup can remain literal comments to keep source text separate from the report’s own Markdown.

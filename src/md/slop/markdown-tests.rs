@@ -29,7 +29,7 @@ fn review(files: &[(&str, &str)]) -> String {
 fn sections(text: &str) -> (&str, &str, &str) {
     let (_, body) = text.split_once("## Public API\n").expect("API");
     let (api, body) = body
-        .split_once("## Other declarations\n")
+        .split_once("## Internal declarations\n")
         .expect("internal");
     let (other, facts) = body
         .split_once("## Implementation and uses\n")
