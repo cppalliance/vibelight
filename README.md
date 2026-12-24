@@ -66,7 +66,11 @@ You can follow the same review yourself. Read the public names, signatures and c
 
 Ask for a ranked list of changes. Each one should name the caller’s problem, point to the source, describe the edit and migration, and give a test with an expected result. A missing guarantee may take one sentence and a test to fix. A convenience method needs a reason to exist.
 
-The [companion prompt](tools/vibelight.md) coordinates reviews across crates using `.vibelight/md/index.md`. The [library review guide](review%20guide.md) explains the principles behind both workflows. For scripts that read the previous schema, run `cargo vibelight --markdown-format jsonl`.
+For a **workspace review**, run `cargo vibelight` in the repository you want to review. Attach the [companion prompt](tools/vibelight.md) to your coding agent there and ask it to **follow the prompt**. No crate list is needed.
+
+The prompt reads `.vibelight/md/index.md` and gives each indexed file its own reviewer, including followed dependencies. Up to five reviewers run at once. Each time one finishes, the next starts. You get one Cleanup Plan with verified changes, migrations and tests. The review leaves the repository untouched.
+
+The [library review guide](review%20guide.md) explains the principles behind both workflows. For scripts that read the previous schema, run `cargo vibelight --markdown-format jsonl`.
 
 ## Reference
 
