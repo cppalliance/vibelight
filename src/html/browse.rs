@@ -56,6 +56,7 @@ pub(crate) fn file(
     out.push_str("<title>Outlines</title>\n<style>\n");
     out.push_str(STYLE);
     out.push_str(include_str!("review.css"));
+    out.push_str(include_str!("outline.css"));
     out.push_str("</style>\n</head>\n<body>\n");
     out.push_str("<noscript>The outlines need JavaScript.</noscript>\n");
     out.push_str(DATA_OPEN);
@@ -80,6 +81,8 @@ pub(crate) fn file(
         );
     }
     out.push_str("]}\n</script>\n<script>\n");
+    out.push_str(include_str!("outline.js"));
+    out.push_str("</script>\n<script>\n");
     out.push_str(SCRIPT);
     out.push_str("</script>\n</body>\n</html>\n");
     out

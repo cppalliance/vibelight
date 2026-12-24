@@ -149,7 +149,7 @@
   var mode = bar.querySelector('.vl-mode');
   mode.onclick = function () {
     var tab = tabs[active];
-    go(tab.stem, full(tab) ? tab.reviewId || '' : 'full/');
+    go(tab.stem, full(tab) ? tab.reviewId || '' : tab.outlineId || 'full/');
   };
   var menu = bar.querySelector('.vl-menu');
   menu.onclick = function () {
@@ -304,7 +304,9 @@
       }
       prev = prev.previousElementSibling;
     }
-    return top;
+    // A long comment should never push the selected signature off screen.
+    var distance = el.getBoundingClientRect().bottom - top.getBoundingClientRect().top;
+    return distance > window.innerHeight - bar.offsetHeight - 48 ? el : top;
   }
 
   function showPage(tab, outline) {
@@ -319,8 +321,13 @@
     menu.hidden = !sidebar;
     if (sidebar && sidebar.nextElementSibling !== divider) sidebar.after(divider);
     mode.textContent = outline ? 'Public API' : 'Full outline';
-    if (outline) return el;
-    tab.reviewId = id;
+    menu.textContent = outline ? 'Outline' : 'Exports';
+    if (outline) {
+      tab.outlineId = tab.id;
+      if (!sidebar) return el;
+    } else {
+      tab.reviewId = id;
+    }
     var section = el && el.closest('main > section');
     if (!section) section = view.querySelector('main > section');
     if (!section) return null;
@@ -329,7 +336,10 @@
     section.hidden = false;
     var prev = view.querySelector('nav [aria-current]');
     if (prev) prev.removeAttribute('aria-current');
-    var link = view.querySelector('nav a[href="#' + CSS.escape(section.id) + '"]');
+    function navLink(target) {
+      return view.querySelector('nav a[href="#' + CSS.escape(target) + '"]');
+    }
+    var link = (outline && el && navLink(el.id)) || navLink(section.id);
     if (link) {
       link.setAttribute('aria-current', 'page');
       // A deep link, search result or Back can enter a collapsed module.
@@ -344,7 +354,7 @@
     return el === section ? null : el;
   }
 
-  // A tab displays one public section, or the original full outline. A
+  // A tab displays one section of the public API or the full outline. A
   // second navigation can finish while the previous page is inflating.
   function fill(tab, scroll) {
     var outline = full(tab);
@@ -353,8 +363,10 @@
     load(tab.stem, key, outline, function () {
       if (tab.loading !== key) return;
       if (tab.shown !== key) {
+        tab.view.classList.remove('outline');
         tab.view.classList.toggle('review', !outline);
         tab.view.innerHTML = pages[key].content;
+        if (outline) buildFullOutline(tab.view);
         tab.shown = key;
       }
       if (tabs[active] !== tab) return;
@@ -436,7 +448,7 @@
       return;
     }
     var tab = tabs[active];
-    if (tab.stem !== t.stem) tab.reviewId = '';
+    if (tab.stem !== t.stem) tab.reviewId = tab.outlineId = '';
     tab.stem = t.stem;
     tab.id = t.id;
     save();
@@ -505,7 +517,7 @@
     var a = e.target.closest ? e.target.closest('a[href]') : null;
     if (!a && !window.getSelection().toString()) {
       var row = e.target.closest('.review table:not(.representation) tbody tr');
-      if (row) a = row.querySelector('th a');
+      if (row && !row.closest('.doc, .mc')) a = row.querySelector('th a');
     }
     if (!a || a.target) {
       return;

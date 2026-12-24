@@ -62,8 +62,7 @@
 <h2 id="mod.visibility_scopes">visibility_scopes</h2>
 <p class="anatomy">crate root: 1 function; pub 1</p>
 <pre><code><span class="k">pub:</span>
-<span class="c"> Runs the engine.</span>
-<span class="src" id="fn.visibility_scopes.launch">launch</span>() -&gt; u8</code></pre>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Runs the engine.</span></div><span class="src" id="fn.visibility_scopes.launch">launch</span>() -&gt; u8</code></pre>
 <h2 id="mod.visibility_scopes.engine">engine</h2>
 <div class="doc">
 <p><span class="c">The engine: two layers under one group, and a type whose impl is</span> <span class="c">written in a sibling module.</span></p>
@@ -93,19 +92,16 @@
 </div>
 <pre><code><span class="k">pub(in crate::engine)</span> <span class="k">struct</span> Token</code></pre>
 <pre><code><span class="k">pub(crate):</span>
-<span class="c"> Used only by the other layer of the group.</span>
-<span class="src" id="fn.visibility_scopes.engine.parse.local">local</span>() -&gt; u8
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Used only by the other layer of the group.</span></div><span class="src" id="fn.visibility_scopes.engine.parse.local">local</span>() -&gt; u8
 <span class="gap"></span><span class="k">pub(super):</span>
-<span class="c"> Reads one token.</span>
-<span class="src" id="fn.visibility_scopes.engine.parse.lex">lex</span>() -&gt; <a href="#type.visibility_scopes.engine.parse.Token">Token</a></code></pre>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Reads one token.</span></div><span class="src" id="fn.visibility_scopes.engine.parse.lex">lex</span>() -&gt; <a href="#type.visibility_scopes.engine.parse.Token">Token</a></code></pre>
 <h2 id="mod.visibility_scopes.engine.parse.inner"><span class="dim">engine::parse::</span>inner</h2>
 <div class="doc">
 <p><span class="c">Deeper.</span></p>
 </div>
 <p class="anatomy">pub mod, reaches pub(crate): 1 function; pub(in crate::engine::parse) 1</p>
 <pre><code><span class="k">pub(in crate::engine::parse):</span>
-<span class="c"> Spelled for the parent, which </span><code>pub(super)</code><span class="c"> says.</span>
-<span class="src" id="fn.visibility_scopes.engine.parse.inner.helper">helper</span>() -&gt; u8</code></pre>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Spelled for the parent, which </span><code>pub(super)</code><span class="c"> says.</span></div><span class="src" id="fn.visibility_scopes.engine.parse.inner.helper">helper</span>() -&gt; u8</code></pre>
 <h2 id="mod.visibility_scopes.engine.reading"><span class="dim">engine::</span>reading</h2>
 <p class="anatomy">mod</p>
 <h2 id="mod.visibility_scopes.engine.run"><span class="dim">engine::</span>run</h2>
@@ -115,6 +111,5 @@
 <p class="anatomy">pub mod, reaches pub(crate): 1 function; pub 1</p>
 <p class="coupling">Uses 1 module: <a href="#mod.visibility_scopes.engine.parse">engine::parse</a> (2). Instability 1.00.</p>
 <pre><code><span class="k">pub:</span>
-<span class="c"> Starts a run.</span>
-<span class="src" id="fn.visibility_scopes.engine.run.start">start</span>() -&gt; u8</code></pre>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Starts a run.</span></div><span class="src" id="fn.visibility_scopes.engine.run.start">start</span>() -&gt; u8</code></pre>
 </main>

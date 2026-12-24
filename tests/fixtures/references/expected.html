@@ -96,16 +96,11 @@
 <span class="gap"></span>    <span class="src" id="fn.references.Views.set">set</span>(value: T) <span class="k">mut</span>
 }</code></pre>
 <pre><code><span class="k">pub:</span>
-<span class="c"> The default name.</span>
-<span class="k">constexpr</span> <span class="src" id="const.references.NAME">NAME</span>: str&amp; = "views"
-<span class="gap"></span><span class="c"> Raw bytes behind a reference.</span>
-<span class="k">static</span> <span class="src" id="static.references.BYTES">BYTES</span>: [u8]&amp; = &amp;[1, 2]
-<span class="gap"></span><span class="c"> Applies a function to a string.</span>
-<span class="src" id="fn.references.apply">apply</span>&lt;F&gt;(text: String mut&amp;, f: F) -&gt; usize <span class="k">where</span> F: Fn(String mut&amp;) -&gt; usize
-<span class="gap"></span><span class="c"> Finds the first item.</span>
-<span class="src" id="fn.references.first">first</span>&lt;'a&gt;(items: [str&amp; 'a]&amp; 'a) -&gt; Option&lt;str&amp; 'a&gt;
-<span class="gap"></span><span class="c"> Picks an item with a closure that returns a reference.</span>
-<span class="src" id="fn.references.pick">pick</span>&lt;'a, T&gt;(choose: impl Fn(T&amp;) -&gt; T&amp; 'a, items: [T]&amp; 'a) -&gt; Option&lt;T&amp; 'a&gt;</code></pre>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">The default name.</span></div><span class="k">constexpr</span> <span class="src" id="const.references.NAME">NAME</span>: str&amp; = "views"
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Raw bytes behind a reference.</span></div><span class="k">static</span> <span class="src" id="static.references.BYTES">BYTES</span>: [u8]&amp; = &amp;[1, 2]
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Applies a function to a string.</span></div><span class="src" id="fn.references.apply">apply</span>&lt;F&gt;(text: String mut&amp;, f: F) -&gt; usize <span class="k">where</span> F: Fn(String mut&amp;) -&gt; usize
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Finds the first item.</span></div><span class="src" id="fn.references.first">first</span>&lt;'a&gt;(items: [str&amp; 'a]&amp; 'a) -&gt; Option&lt;str&amp; 'a&gt;
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Picks an item with a closure that returns a reference.</span></div><span class="src" id="fn.references.pick">pick</span>&lt;'a, T&gt;(choose: impl Fn(T&amp;) -&gt; T&amp; 'a, items: [T]&amp; 'a) -&gt; Option&lt;T&amp; 'a&gt;</code></pre>
 <h2 id="impls">Other impls</h2>
 <ul class="impls">
 <li><code><span class="k">implements:</span> <a href="#type.references.Marker">Marker</a> for T&amp;</code></li>

@@ -44,25 +44,22 @@
 <div class="doc">
 <p><span class="c">A doc comment first.</span></p>
 </div>
-<pre><code><span class="c"> Then an ordinary comment.</span>
-<span class="k">pub</span> <span class="k">struct</span> DocFirst</code></pre>
+<pre><code><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Then an ordinary comment.</span></div><span class="k">pub</span> <span class="k">struct</span> DocFirst</code></pre>
 <h3 id="type.comments_kinds.Fenced">Fenced</h3>
 <div class="doc">
 <p><span class="c">Docs with their own code fence:</span></p>
-<pre><code><span class="c"> let x = [1, 2];</span>
+<pre><code>let x = [1, 2];
 </code></pre>
-<p><span class="c">And a </span><code> four-backtick run inside.</code></p>
+<p><span class="c">And a </span><span class="c">````</span><span class="c"> four-backtick run inside.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Fenced</code></pre>
 <h3 id="type.comments_kinds.Linked">Linked</h3>
 <div class="doc">
-<p><span class="c">Links: </span><code><span class="c"><a href="#type.comments_kinds.DocFirst">DocFirst</a></span></code><span class="c">, </span><span class="c"><span class="c"><a href="#type.comments_kinds.PlainFirst">the plain one</a></span></span><span class="c">, and </span><code>inline code</code><span class="c">.</span></p>
+<p><span class="c">Links: </span><code><span class="c"><a href="#type.comments_kinds.DocFirst">DocFirst</a></span></code><span class="c">, </span><span class="c"><a href="#type.comments_kinds.PlainFirst">the plain one</a></span><span class="c">, and </span><code>inline code</code><span class="c">.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Linked</code></pre>
 <h3 id="type.comments_kinds.PlainFirst">PlainFirst</h3>
-<pre><code><span class="c"> An ordinary comment first.</span>
-<span class="c"> Then a doc comment.</span>
-<span class="k">pub</span> <span class="k">struct</span> PlainFirst</code></pre>
+<pre><code><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">An ordinary comment first.</span> <span class="c">Then a doc comment.</span></div><span class="k">pub</span> <span class="k">struct</span> PlainFirst</code></pre>
 <pre><code><span class="k">pub:</span>
 <span class="c">/*</span>
 

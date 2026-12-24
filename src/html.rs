@@ -3,6 +3,7 @@
 //! page, the overview, and the one file that holds every page.
 
 pub(crate) mod browse;
+mod comments;
 pub(crate) mod document;
 pub(crate) mod facade_page;
 pub(crate) mod layout;

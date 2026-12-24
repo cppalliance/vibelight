@@ -10,14 +10,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::slice;
 
+use crate::html::comments;
 use crate::html::document::{Document, Inline, Item, Link, Node};
-use crate::html::layout::{Block, Line, Marker, Span, is_label, is_open, span_text};
+use crate::html::layout::{Block, Line, Marker, Span, is_label, is_open};
 use crate::model::{CrossRef, Loc, Reach, TypeRef, ValueRef};
 use crate::stamp;
 
-/// The least indentation a comment line needs to be the comment of a member,
-/// or of a base's impl, and so go in a box: a comment at indent 0 states the
-/// type's own contract, such as `// internal`, and stays visible.
+/// Indentation where generated macro and cfg annotations belong to a member.
 const MEMBER_COMMENT_INDENT: usize = 4;
 
 /// The box's left and right padding, which its margin subtracts so the
@@ -194,7 +193,7 @@ impl Page<'_> {
         if doc == 0 {
             return;
         }
-        self.prose(out, &block.lines[..doc], true);
+        self.prose(out, &block.lines[..doc]);
     }
 
     fn list(&self, out: &mut String, items: &[Item], class: &str) {
@@ -264,9 +263,7 @@ impl Page<'_> {
     pub(crate) fn pre(&self, out: &mut String, block: &Block) {
         let doc = leading_doc(&block.lines);
         if doc > 0 {
-            // The prose path uses the same tick scan as a code line, so a
-            // backticked name in a doc comment prints in the code font.
-            self.prose(out, &block.lines[..doc], false);
+            self.prose(out, &block.lines[..doc]);
         }
         let rest = &block.lines[doc..];
         if rest.is_empty() {
@@ -277,291 +274,74 @@ impl Page<'_> {
         out.push_str("</code></pre>\n");
     }
 
-    /// Writes `lines` as prose: paragraphs, bullets, subheadings, and fenced
-    /// code. The lines arrive as [`Span`]s so type names inside comments still
-    /// link. When `strip_fence_markers` is set, comment markers inside fenced
-    /// code are omitted.
-    fn prose(&self, out: &mut String, lines: &[Line], strip_fence_markers: bool) {
-        let refs = &self.doc.refs;
-        let mut paragraph: Vec<Vec<Span>> = Vec::new();
-        let mut bullets: Vec<Vec<Vec<Span>>> = Vec::new();
-        let mut fence: Option<(char, usize)> = None;
-        let mut in_bullet = false;
+    fn prose(&self, out: &mut String, lines: &[Line]) {
         out.push_str("<div class=\"doc\">\n");
-
-        for line in lines {
-            let text = plain_text(line, refs);
-            let trimmed = text.trim();
-
-            if let Some(mark) = fence {
-                if closes(trimmed, mark) {
-                    out.push_str("</code></pre>\n");
-                    fence = None;
-                } else {
-                    self.ticked(out, &line.spans, strip_fence_markers);
-                    out.push('\n');
-                }
-                continue;
-            }
-
-            if let Some(opening) = fence_open(trimmed) {
-                self.flush_prose(out, &mut paragraph, &mut bullets);
-                in_bullet = false;
-                out.push_str("<pre><code>");
-                fence = Some(opening);
-                continue;
-            }
-
-            if trimmed.is_empty() {
-                self.flush_prose(out, &mut paragraph, &mut bullets);
-                in_bullet = false;
-                continue;
-            }
-
-            if let Some(words) = trimmed
-                .strip_prefix("## ")
-                .or_else(|| trimmed.strip_prefix("# "))
-            {
-                self.flush_prose(out, &mut paragraph, &mut bullets);
-                in_bullet = false;
-                subheading(out, words);
-                continue;
-            }
-
-            let lead = text.chars().count() - text.trim_start().chars().count();
-            let bullet = trimmed.starts_with("- ") || trimmed.starts_with("* ");
-            let mut left = if bullet { lead + 2 } else { lead };
-            let mut body: Vec<Span> = Vec::new();
-            for span in &line.spans {
-                match span {
-                    Span::Marker(_) => {}
-                    Span::DocRef(_) | Span::Ref(_) => {
-                        if left == 0 {
-                            body.push(span.clone());
-                        }
-                    }
-                    other => {
-                        let text = span_text(other, refs);
-                        let count = text.chars().count();
-                        if left >= count {
-                            left -= count;
-                            continue;
-                        }
-                        let kept: String = text.chars().skip(left).collect();
-                        left = 0;
-                        if !kept.is_empty() {
-                            body.push(Span::Comment(kept));
-                        }
-                    }
-                }
-            }
-            if bullet {
-                self.flush_paragraph(out, &mut paragraph);
-                bullets.push(vec![body]);
-                in_bullet = true;
-                continue;
-            }
-            if in_bullet {
-                if let Some(last) = bullets.last_mut() {
-                    last.push(body);
-                    continue;
-                }
-            }
-            paragraph.push(body);
-        }
-
-        self.flush_prose(out, &mut paragraph, &mut bullets);
-        if fence.is_some() {
-            out.push_str("</code></pre>\n");
-        }
+        out.push_str(&comments::render(self, lines, false));
         out.push_str("</div>\n");
     }
 
-    /// Ends a paragraph and a bullet list.
-    fn flush_prose(
-        &self,
-        out: &mut String,
-        paragraph: &mut Vec<Vec<Span>>,
-        bullets: &mut Vec<Vec<Vec<Span>>>,
-    ) {
-        self.flush_paragraph(out, paragraph);
-        self.flush_bullets(out, bullets);
-    }
-
-    /// Writes the paragraph being built, if any.
-    fn flush_paragraph(&self, out: &mut String, paragraph: &mut Vec<Vec<Span>>) {
-        if paragraph.is_empty() {
-            return;
-        }
-        out.push_str("<p>");
-        for (index, line) in paragraph.drain(..).enumerate() {
-            if index > 0 {
-                out.push(' ');
-            }
-            self.ticked(out, &line, false);
-        }
-        out.push_str("</p>\n");
-    }
-
-    /// Writes the bullet list being built, if any.
-    fn flush_bullets(&self, out: &mut String, bullets: &mut Vec<Vec<Vec<Span>>>) {
-        if bullets.is_empty() {
-            return;
-        }
-        out.push_str("<ul>\n");
-        for bullet in bullets.drain(..) {
-            out.push_str("<li>");
-            for (index, line) in bullet.iter().enumerate() {
-                if index > 0 {
-                    out.push(' ');
-                }
-                self.ticked(out, line, false);
-            }
-            out.push_str("</li>\n");
-        }
-        out.push_str("</ul>\n");
-    }
-
-    /// Writes a block's code lines, each run of member comment lines in its
-    /// own box.
-    ///
-    /// A blank line is never written into the flow as its own text. The one
-    /// the layout puts between members becomes a gap, an empty block as tall
-    /// as the blank line. A gap before a comment box is empty, since the
-    /// box's own margin already spaces it. A newline is written before a box
-    /// and never after it, because a box is a block and ends its own line.
-    ///
-    /// A box right under a section's label, such as `pub:`, or right under
-    /// the brace that opens a body, is the comment of the first member
-    /// there. The layout puts no blank line there, so that box has the
-    /// class that takes the space above it away, and the comment sits on
-    /// the line after the label or the brace.
-    fn code_lines(&self, out: &mut String, lines: &[Line]) {
-        let mut first = true;
-        let mut open_box = false;
-        // True once a box closed: the block ended that line, so the next line
-        // needs no newline of its own.
-        let mut after_box = false;
-        // Blank lines seen since the last line written.
-        let mut blanks = 0usize;
-        // True while the last line written is a section's label or the
-        // brace that opens a body.
+    /// Keep Markdown paragraphs together across successive comment lines.
+    /// Layout gaps and changes in indentation delimit consecutive members.
+    fn code_lines(&self, out: &mut String, mut lines: &[Line]) {
         let mut under_label = false;
-        for line in lines {
-            let blank = line.spans.is_empty() && line.trailing.is_none();
-            let boxed = !blank
-                && line.indent >= MEMBER_COMMENT_INDENT
-                && matches!(line.spans.first(), Some(Span::Marker(_)));
-            if boxed {
-                if open_box {
-                    // Inside a box the lines are one text run, so a newline
-                    // joins them, and the box's `white-space: normal` turns
-                    // that newline, and any blank comment line, into one
-                    // space: the comment reflows as one paragraph.
-                    out.push('\n');
-                } else {
-                    if !first && !after_box {
-                        out.push('\n');
-                    }
-                    gaps(out, blanks, "gap gap-box");
-                    // The box's left edge sits one padding-width left of the
-                    // member's column, so the comment's text starts exactly
-                    // where the declaration's text does. `ch` is the code
-                    // font's own character width, which is the unit the
-                    // layout indents in, so the box names the code font and
-                    // never the page's proportional one.
-                    let class = if under_label && blanks == 0 {
-                        "mc first"
-                    } else {
-                        "mc"
-                    };
-                    let _ = write!(
-                        out,
-                        "<div class=\"{class}\" style=\"margin-left:calc({}ch - {})\">",
-                        line.indent, BOX_PADDING
-                    );
-                    open_box = true;
-                }
-                let mut started = false;
-                let mut trimmed: Vec<Span> = Vec::with_capacity(line.spans.len());
-                for span in &line.spans {
-                    if started {
-                        trimmed.push(span.clone());
-                        continue;
-                    }
-                    match span {
-                        Span::Marker(_) => {}
-                        Span::Comment(text) => match text.trim_start() {
-                            "" => {}
-                            rest => {
-                                started = true;
-                                trimmed.push(Span::Comment(rest.to_owned()));
-                            }
-                        },
-                        Span::Key(_)
-                        | Span::Code(_)
-                        | Span::Ref(_)
-                        | Span::Dim(_)
-                        | Span::DocRef(_)
-                        | Span::Label(_)
-                        | Span::Name(..)
-                        | Span::Value(..)
-                        | Span::Fn(..)
-                        | Span::DimOpen
-                        | Span::DimClose => {
-                            started = true;
-                            trimmed.push(span.clone());
-                        }
-                    }
-                }
-                // A `cfg` line is a condition and a `# Errors` line is a heading, so
-                // neither runs into the prose: each keeps its own line inside the
-                // reflowed paragraph.
-                let cfg =
-                    matches!(line.spans.first(), Some(Span::Marker(m)) if *m == Marker::CFG.spaced);
-                let heading =
-                    matches!(trimmed.first(), Some(Span::Comment(text)) if is_heading(text));
-                let class = if cfg {
-                    "cfg"
-                } else if heading {
-                    "sec"
-                } else {
-                    ""
-                };
-                if !class.is_empty() {
-                    let _ = write!(out, "<span class=\"{class}\">");
-                }
-                self.ticked(out, &trimmed, false);
-                if !class.is_empty() {
-                    out.push_str("</span>");
-                }
-                blanks = 0;
-                after_box = false;
-                under_label = false;
-                first = false;
-                continue;
-            }
-            if open_box {
-                out.push_str("</div>");
-                open_box = false;
-                after_box = true;
-            }
-            if blank {
+        let mut needs_break = false;
+        let mut blanks = 0;
+        while let Some((line, rest)) = lines.split_first() {
+            if line.spans.is_empty() && line.trailing.is_none() {
                 blanks += 1;
+                lines = rest;
                 continue;
             }
-            if !first && !after_box {
+            if needs_break {
                 out.push('\n');
             }
-            gaps(out, blanks, "gap");
+            let comment = is_comment(line);
+            if comment
+                || (line.indent >= MEMBER_COMMENT_INDENT
+                    && matches!(line.spans.first(), Some(Span::Marker(_))))
+            {
+                gaps(out, blanks, "gap gap-box");
+                let class = if under_label && blanks == 0 {
+                    "mc first"
+                } else {
+                    "mc"
+                };
+                let _ = write!(
+                    out,
+                    "<div class=\"{class}\" style=\"margin-left:calc({}ch - {BOX_PADDING})\">",
+                    line.indent
+                );
+                if comment {
+                    let count = 1 + rest
+                        .iter()
+                        .take_while(|next| next.indent == line.indent && is_comment(next))
+                        .count();
+                    out.push_str(&comments::render(self, &lines[..count], true));
+                    lines = &lines[count..];
+                } else {
+                    // Macro marks and configuration labels are generated by
+                    // the outline and are never parsed as author Markdown.
+                    if matches!(line.spans.first(), Some(Span::Marker(m)) if *m == Marker::CFG.spaced)
+                    {
+                        out.push_str("<span class=\"cfg\">");
+                        self.ticked(out, &line.spans, true);
+                        out.push_str("</span>");
+                    } else {
+                        self.ticked(out, &line.spans, true);
+                    }
+                    lines = rest;
+                }
+                out.push_str("</div>");
+                under_label = false;
+                needs_break = false;
+            } else {
+                gaps(out, blanks, "gap");
+                self.line(out, line);
+                lines = rest;
+                under_label = is_label(line) || is_open(line);
+                needs_break = true;
+            }
             blanks = 0;
-            after_box = false;
-            under_label = is_label(line) || is_open(line);
-            self.line(out, line);
-            first = false;
-        }
-        if open_box {
-            out.push_str("</div>");
         }
     }
 
@@ -650,7 +430,7 @@ impl Page<'_> {
 
     /// Writes a run of spans a span at a time, each comment run wrapped in
     /// the comment color.
-    fn spans(&self, out: &mut String, spans: &[Span], strip_markers: bool) {
+    pub(super) fn spans(&self, out: &mut String, spans: &[Span], strip_markers: bool) {
         let mut in_comment = false;
         // True inside a dim run, where a type name links only to a heading
         // of the page.
@@ -836,34 +616,12 @@ fn local_reach(reference: &TypeRef) -> Option<Reach> {
     }
 }
 
-/// Writes a markdown heading as the page's smallest heading.
-fn subheading(out: &mut String, words: &str) {
-    out.push_str("<h4>");
-    out.push_str(&escape(words.trim()));
-    out.push_str("</h4>\n");
-}
-
-/// Returns a line's printed text with its markers dropped, which is what
-/// decides how the line classifies.
-fn plain_text(line: &Line, refs: &[TypeRef]) -> String {
-    line.spans
-        .iter()
-        .filter(|span| !matches!(span, Span::Marker(_)))
-        .map(|span| span_text(span, refs))
-        .collect()
-}
-
-/// Tells whether a line closes the fence `(mark, count)`.
-fn closes(trimmed: &str, (mark, count): (char, usize)) -> bool {
-    !trimmed.is_empty() && trimmed.chars().all(|c| c == mark) && trimmed.len() >= count
-}
-
-/// Returns the fence a line opens, when it opens one: three or more
-/// backticks or tildes and nothing after them.
-fn fence_open(trimmed: &str) -> Option<(char, usize)> {
-    let mark = trimmed.chars().next().filter(|&c| c == '`' || c == '~')?;
-    let count = trimmed.chars().take_while(|&c| c == mark).count();
-    (count >= 3 && trimmed[count..].trim().is_empty()).then_some((mark, count))
+/// A comment in a declaration, including documentation on free functions.
+fn is_comment(line: &Line) -> bool {
+    matches!(line.spans.first(),Some(Span::Marker(m)) if *m != Marker::CFG.spaced)
+        && line.spans[1..]
+            .iter()
+            .all(|span| matches!(span, Span::Comment(_) | Span::DocRef(_) | Span::Ref(_)))
 }
 
 /// Returns the word a comment marker carries, which the page prints:
@@ -917,14 +675,6 @@ pub(crate) fn attr(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Tells whether a comment line is a heading such as `# Errors`: one to six
-/// `#` and then a space.
-fn is_heading(text: &str) -> bool {
-    let rest = text.trim_start_matches('#');
-    let hashes = text.len() - rest.len();
-    (1..=6).contains(&hashes) && rest.starts_with(' ')
-}
-
 /// Writes `count` gaps of one class: the empty blocks that stand for the
 /// blank lines of a block, so the style sheet sets their height.
 fn gaps(out: &mut String, count: usize, class: &str) {
@@ -959,13 +709,6 @@ mod tests {
     fn escapes_markup() {
         assert_eq!(escape("Vec<&'a T>"), "Vec&lt;&amp;'a T&gt;");
         assert_eq!(attr("a\"b"), "a&quot;b");
-    }
-
-    #[test]
-    fn a_heading_escapes_markup() {
-        let mut out = String::new();
-        subheading(&mut out, " Vec<&T> ");
-        assert_eq!(out, "<h4>Vec&lt;&amp;T&gt;</h4>\n");
     }
 
     #[test]

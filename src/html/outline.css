@@ -1,0 +1,62 @@
+/* Full outline uses the same page frame, navigation and tables as the API. */
+.outline main {max-width:1160px}
+.outline .outline-path {margin-bottom:8px;color:var(--muted);font:600 13px/1.4 "Segoe UI",system-ui,sans-serif}
+.outline .outline-path a {font:14px var(--mono)}
+.outline h1 {margin-bottom:12px}
+.outline nav a b {display:inline;font:600 14px var(--mono);margin:0;padding:0;border:0}
+.outline nav a .dim {opacity:.8}
+.outline nav > a:not(.crate-name) {font-weight:600}
+.outline .stamp {float:right;font-size:12px;color:var(--muted)}
+.outline .outline-index {margin:20px 0 26px}
+.outline .outline-index tbody th {padding-block:8px}
+.outline .outline-index small {float:right}
+.outline .outline-index thead small {font-weight:600}
+.outline h1 .count {color:var(--muted);font-size:16px}
+.outline :is(.defined,.source,.anatomy,.coupling,.mark,.kill,.note,.usage) {font-size:13px;color:var(--muted)}
+.outline :is(.defined,.source) {margin-top:-6px;margin-bottom:15px}
+.outline :is(.defined,.source) a.src {color:var(--link)}
+.outline .doc {margin:14px 0;max-width:80ch}
+.outline .doc :is(p,li) {line-height:1.57}
+.outline .doc pre {padding:12px 16px;background:var(--side);border-left:3px solid var(--rule)}
+.outline .doc pre code {padding:0;background:none}
+.outline section > pre {padding:15px 18px;background:var(--side);border:1px solid var(--rule);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.outline section > pre, .outline section > pre > code {font:14px/1.6 var(--mono)}
+.outline pre .src {font-weight:600}
+.outline pre a.src:hover {text-decoration:underline}
+.outline .gap {height:10px}
+.outline .gap-box {height:0}
+.outline .mc {width:auto;margin-block:17px 6px;padding:6px .9rem;border-radius:0 4px 4px 0;border-left:2px solid color-mix(in srgb,var(--link) 48%,var(--rule));max-width:82ch;background:var(--bg)}
+.outline .mc, .outline .mc :is(p,li), .outline pre .c {font:15px/1.48 "Segoe UI",system-ui,sans-serif;color:var(--com)}
+.outline .mc :is(p,ul,ol) {margin:5px 0}
+.outline :is(.mc,.doc) code, .outline :is(.mc,.doc) code .c {font:14px/1.45 var(--mono);color:var(--fg)}
+.outline .mc code {padding:1px 4px;background:var(--bar);border-radius:3px}
+.outline .mc pre {margin:6px 0;padding:8px 10px;background:var(--side);white-space:pre-wrap}
+.outline .mc pre code {padding:0;background:none}
+.outline :is(.mc,.doc) h4 {font:600 14px/1.5 "Segoe UI",system-ui,sans-serif;margin:8px 0 2px;color:var(--fg)}
+.outline :is(.mc,.doc) em {font-style:italic;color:inherit}
+.outline :is(.mc,.doc) blockquote {border-left:3px solid var(--rule);margin:10px 0;padding-left:14px}
+.outline :is(.mc,.doc) table {margin:10px 0}
+.outline :is(.mc,.doc) tbody tr {cursor:auto}
+.outline .mc .cfg {font:13px var(--mono)}
+.outline .mc:has(+ .vibelight-target) {border-color:var(--link)}
+
+.outline .mc .c {font:inherit;color:inherit}
+.outline .mc :is(strong,b) {font-weight:600}
+.outline .mc a:not(.cross) {color:var(--link)}
+.outline .mc > :first-child {margin-top:0}
+.outline .mc > :last-child {margin-bottom:0}
+
+.outline .sources {display:inline-block;margin:0 0 10px 15px}
+.outline .sources summary {font-size:13px;font-weight:400}
+.outline .sources[open] {display:block;margin:5px 0}
+.outline .sources .source {margin:5px 0}
+.outline section > .location {color:var(--link)}
+.outline .mc + .mc {margin-top:2px}
+.outline .mc p + p {margin-top:6px}
+.outline .mc h4 + p {margin-top:0}
+
+@media(max-width:680px){
+  .outline .stamp {float:none}
+  .outline section > pre {padding:10px 8px;font-size:13px}
+  .outline .mc {margin-left:4px!important;padding-left:9px;padding-right:0}
+}

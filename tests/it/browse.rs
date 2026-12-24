@@ -405,3 +405,71 @@ fn the_script_files_of_an_earlier_release_are_removed() {
     );
     assert!(!html.exists(), "the run emptied the folder, so it went");
 }
+
+#[test]
+fn full_outline_renders_documentation_without_letting_comments_add_navigation() {
+    let root = tempfile::tempdir().expect("temporary crate");
+    let lib = r"
+//! A short guide.
+//!
+//! ```text
+//! let x = Vec::<u8>::new();
+//! ```
+//!
+//! Ordinary prose after the example.
+
+/// # Heading <b>in source</b>
+pub struct Packet;
+impl Packet {
+    /// Use **care** with `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// - A missing [`Packet`].
+    /// - An *empty* buffer.
+    ///
+    /// 1. Retry.
+    /// 2. Return.
+    ///
+    /// [other](javascript:alert(1)) ![pixel](https://example.invalid/pixel)
+    /// <script>unsafe()</script>
+    pub fn send(&self) {}
+}
+/// # Examples
+///
+/// ```rust
+/// assert!(2 > 1);
+/// ```
+pub fn free() {}
+";
+    write_crate(root.path(), "packet", "", &[("src/lib.rs", lib)]);
+    let run = vibelight_in(root.path(), &[]);
+    assert!(run.status.success(), "{:?}", lines(&run.stderr));
+    let html = page(&root.path().join(".vibelight"), "packet");
+    for expected in [
+        "<pre><code>let x = Vec::&lt;u8&gt;::new();\n</code></pre>",
+        "<p><span class=\"c\">Ordinary prose after the example.</span></p>",
+        "<h4>Heading &lt;b&gt;in source&lt;/b&gt;</h4>",
+        "<strong>",
+        "<em>",
+        "<h4>Errors</h4>",
+        "<ul>\n<li>",
+        "<ol>\n<li>",
+        "<code><span class=\"c\">bytes</span></code>",
+        "<code><span class=\"c\"><a href=\"#type.packet.Packet\">Packet</a></span></code>",
+        "&lt;script&gt;unsafe()&lt;/script&gt;",
+        "<h4>Examples</h4>",
+        "<pre><code>assert!(2 &gt; 1);\n</code></pre>",
+    ] {
+        assert!(html.contains(expected), "missing {expected}\n{html}");
+    }
+    for forbidden in [
+        "<script",
+        "<img",
+        "href=\"javascript:",
+        "```text",
+        "```rust",
+    ] {
+        assert!(!html.contains(forbidden), "{forbidden} in {html}");
+    }
+}
