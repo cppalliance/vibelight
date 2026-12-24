@@ -8,7 +8,7 @@ license = "BSL-1.0"
 # that `cargo vibelight` works wherever the package is installed. A bare
 # `cargo run` is the tool, never the shim.
 default-run = "vibelight"
-description = "Outlines a Rust crate's declarations and comments: JSON Lines markdown of slop leads and one-line Rust signatures for a model analyzing the code, and linked C++-header-style HTML for browsing it"
+description = "Review Rust APIs across a workspace with a self-contained HTML explorer and Markdown outlines for AI-assisted code review"
 repository = "https://github.com/cppalliance/vibelight"
 homepage = "https://github.com/cppalliance/vibelight"
 readme = "README.md"

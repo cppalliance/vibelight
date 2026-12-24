@@ -19,7 +19,7 @@ use crate::html::render_html::Anchors;
 use crate::html::{browse, document, facade_page, layout, order, render_html, review, root_page};
 use crate::inputs::{self, Chosen};
 use crate::md::slop::{AnalysisTarget, RenderInput};
-use crate::md::{leads, slop};
+use crate::md::{Format, leads, slop};
 use crate::model::{Crate, Loc, Warning};
 use crate::root::{Target, TargetKind};
 use crate::source_links::LinkBase;
@@ -61,7 +61,12 @@ struct Built {
 /// # Errors
 /// Returns an error when two targets would write the same file or a crate
 /// cannot be read.
-pub(crate) fn outline(chosen: &Chosen, plan: &Plan, stamp: &str) -> Result<Outcome> {
+pub(crate) fn outline(
+    chosen: &Chosen,
+    plan: &Plan,
+    stamp: &str,
+    format: Format,
+) -> Result<Outcome> {
     let markdown = plan.markdown_dir();
     let html_dir = plan.base();
     let targets = targets(chosen)?;
@@ -79,7 +84,7 @@ pub(crate) fn outline(chosen: &Chosen, plan: &Plan, stamp: &str) -> Result<Outco
     }
     let deps = crate_map(chosen, &targets);
     resolve::link(&mut krates, &deps);
-    let analyzed = analyze(chosen, &targets, &krates, deps, plan, stamp)?;
+    let analyzed = analyze(chosen, &targets, &krates, deps, plan, stamp, format)?;
     let texts = analyzed.texts;
     outcome.spelled = analyzed.spelled;
     outcome.notes = analyzed.notes;
@@ -312,6 +317,7 @@ fn analyze(
     deps: Vec<BTreeMap<String, usize>>,
     plan: &Plan,
     stamp: &str,
+    format: Format,
 ) -> Result<Analyzed> {
     let markdown = &plan.markdown_dir();
     if cfg!(debug_assertions) {
@@ -341,6 +347,7 @@ fn analyze(
         let link_base = LinkBase::new(&chosen.packages[p].input.dir, markdown)
             .context("cannot resolve the crate and output directories")?;
         let input = RenderInput {
+            format,
             analysis_target: AnalysisTarget {
                 run: &run,
                 target: t,

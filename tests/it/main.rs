@@ -10,6 +10,7 @@ mod folders;
 mod goldens;
 mod leads;
 mod links;
+mod markdown;
 mod review;
 mod stamp;
 mod structure;

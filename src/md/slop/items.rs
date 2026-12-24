@@ -10,7 +10,8 @@ use std::fmt::Write as _;
 
 use syn::{Expr, UnOp};
 
-use crate::analysis::ItemRef;
+use crate::access::Access;
+use crate::analysis::{ItemId, ItemRef};
 use crate::anatomy::{self, Anatomy};
 use crate::macros;
 use crate::md::leads::words::split_param;
@@ -66,6 +67,32 @@ pub(crate) fn under(path: &[String], name: &str) -> String {
     }
     out.push_str(name);
     out
+}
+
+/// Use resolved accessibility, including re-exports through private modules.
+/// A public type can implement an internal trait, so check both endpoints.
+fn exposed(outline: &Outline<'_>, item: ItemRef) -> bool {
+    let AnalysisTarget { run, target } = outline.target;
+    if let ItemRef::TraitImpl(i, _) = item {
+        return exposed_impl(outline, i);
+    }
+    run.access_of(ItemId { target, item }) == Some(Access::World)
+}
+
+fn exposed_impl(outline: &Outline<'_>, i: usize) -> bool {
+    let AnalysisTarget { run, target } = outline.target;
+    let owner = run.attached[target][i].map(|d| ItemId::decl(target, d));
+    let imp = &outline.krate().impls[i];
+    let trait_id = imp
+        .trait_
+        .as_ref()
+        .and_then(|base| base.path_ref)
+        .and_then(|r| run.item_of_ref(target, r));
+    let owner = owner.or_else(|| imp.self_ref.and_then(|r| run.item_of_ref(target, r)));
+    [owner, trait_id]
+        .into_iter()
+        .flatten()
+        .all(|id| run.access_of(id) == Some(Access::World))
 }
 
 /// Adds every module's records, its items' records, and every macro's.
@@ -196,7 +223,13 @@ pub(crate) fn impls(outline: &mut Outline<'_>) {
             path: &shown,
             text: (!doc.is_empty()).then_some(doc.as_str()),
         };
-        outline.push(module, at[0], obj.build(), doc);
+        outline.push(
+            module,
+            at[0],
+            exposed_impl(outline, list[0]),
+            obj.build(),
+            doc,
+        );
         for &i in &list {
             impl_members(outline, i, module, &path, test_support);
         }
@@ -256,7 +289,13 @@ fn module_record(outline: &mut Outline<'_>, m: ModId, users: &[BTreeMap<ModId, M
         path: &path,
         text: module.raw_doc.as_deref(),
     };
-    outline.push_ranked(Rank::Own, m, obj.build(), doc);
+    outline.push_ranked(
+        Rank::Own,
+        m,
+        exposed(outline, ItemRef::Module(m)),
+        obj.build(),
+        doc,
+    );
 }
 
 /// Adds a module item's record: a re-export, a constant, a static, a free
@@ -281,7 +320,8 @@ fn item_record(outline: &mut Outline<'_>, place: &Place<'_>, kind: &ItemKind) {
                 text: None,
             };
             let rank = Rank::Reexport(format!("{rust} {}", meta.cfgs.join(" ")));
-            outline.push_ranked(rank, place.module, obj.build(), doc);
+            let public = meta.vis == "pub" && exposed(outline, ItemRef::Module(place.module));
+            outline.push_ranked(rank, place.module, public, obj.build(), doc);
         }
         ItemKind::Mark(_) => {}
         ItemKind::Const { ty, value } => {
@@ -312,7 +352,13 @@ fn item_record(outline: &mut Outline<'_>, place: &Place<'_>, kind: &ItemKind) {
                 path: &place.path,
                 text: meta.raw_doc.as_deref(),
             };
-            outline.push(place.module, place.loc, obj.build(), doc);
+            outline.push(
+                place.module,
+                place.loc,
+                exposed(outline, place.item),
+                obj.build(),
+                doc,
+            );
         }
         ItemKind::Unsupported(what) => {
             let path = module_path(krate, place.module);
@@ -377,7 +423,13 @@ fn decl_record(outline: &mut Outline<'_>, d: DeclId) {
         path: &path,
         text: meta.raw_doc.as_deref(),
     };
-    outline.push(decl.module, decl.loc, obj.build(), doc);
+    outline.push(
+        decl.module,
+        decl.loc,
+        exposed(outline, item),
+        obj.build(),
+        doc,
+    );
 }
 
 /// Adds a record for each field and variant of a declaration that has
@@ -387,22 +439,24 @@ fn parts(outline: &mut Outline<'_>, d: DeclId) {
     let decl = &krate.decls[d];
     let mut path = krate.decl_path(d);
     let refs = &krate.refs;
-    let field = |outline: &mut Outline<'_>, path: String, rust: String, loc, meta: &Meta| {
-        let mut obj = Obj::new("field");
-        obj.str("path", &path)
-            .str("rust", rust)
-            .loc("loc", &outline.own(loc))
-            .flag(
-                "test_support",
-                decl.test_support || is_test_support(&meta.cfgs),
-            )
-            .opt_str("comment", comment(&meta.notes, meta.trailing.as_deref()));
-        let doc = Doc {
-            path: &path,
-            text: meta.raw_doc.as_deref(),
+    let public = exposed(outline, ItemRef::Decl(d));
+    let field =
+        |outline: &mut Outline<'_>, path: String, rust: String, loc, meta: &Meta, visible: bool| {
+            let mut obj = Obj::new("field");
+            obj.str("path", &path)
+                .str("rust", rust)
+                .loc("loc", &outline.own(loc))
+                .flag(
+                    "test_support",
+                    decl.test_support || is_test_support(&meta.cfgs),
+                )
+                .opt_str("comment", comment(&meta.notes, meta.trailing.as_deref()));
+            let doc = Doc {
+                path: &path,
+                text: meta.raw_doc.as_deref(),
+            };
+            outline.push(decl.module, loc, public && visible, obj.build(), doc);
         };
-        outline.push(decl.module, loc, obj.build(), doc);
-    };
     let params = |outline: &mut Outline<'_>, owner: &[String], params: &[Param], loc, named| {
         for (k, param) in params
             .iter()
@@ -414,7 +468,14 @@ fn parts(outline: &mut Outline<'_>, d: DeclId) {
                 .map_or_else(|| k.to_string(), |(pattern, _)| pattern);
             let mut rust = String::new();
             push_tuple_field(&mut rust, param, refs);
-            field(outline, under(owner, &name), rust, loc, &param.meta);
+            field(
+                outline,
+                under(owner, &name),
+                rust,
+                loc,
+                &param.meta,
+                decl.kind == DeclKind::Enum || param.vis == model::Vis::Public,
+            );
         }
     };
     match &decl.shape {
@@ -424,7 +485,14 @@ fn parts(outline: &mut Outline<'_>, d: DeclId) {
                     let mut rust = String::new();
                     push_named_field(&mut rust, &member.meta, &member.name, ty, refs);
                     let at = under(&path, &member.name);
-                    field(outline, at, rust, member.loc, &member.meta);
+                    field(
+                        outline,
+                        at,
+                        rust,
+                        member.loc,
+                        &member.meta,
+                        member.vis == model::Vis::Public,
+                    );
                 }
             }
         }
@@ -453,7 +521,7 @@ fn parts(outline: &mut Outline<'_>, d: DeclId) {
                         path: &at,
                         text: item.meta.raw_doc.as_deref(),
                     };
-                    outline.push(decl.module, item.loc, obj.build(), doc);
+                    outline.push(decl.module, item.loc, public, obj.build(), doc);
                 }
                 let (fields, named) = match &item.fields {
                     VariantFields::Unit => continue,
@@ -498,7 +566,13 @@ fn member_record(outline: &mut Outline<'_>, place: &Place<'_>, member: &Member, 
                 path: &place.path,
                 text: meta.raw_doc.as_deref(),
             };
-            outline.push(place.module, place.loc, obj.build(), doc);
+            outline.push(
+                place.module,
+                place.loc,
+                exposed(outline, place.item),
+                obj.build(),
+                doc,
+            );
         }
         MemberKind::Unsupported(what) => {
             push_unsupported(outline, place.module, owner.join("::"), what, place.loc);
@@ -545,7 +619,7 @@ fn push_unsupported(
         path: "",
         text: None,
     };
-    outline.push(module, loc, obj.build(), doc);
+    outline.push(module, loc, false, obj.build(), doc);
 }
 
 /// Returns the attribute macros among a node's marks, sorted.
@@ -620,7 +694,13 @@ fn push_fn(outline: &mut Outline<'_>, place: &Place<'_>, sig: &Sig) {
         path: &place.path,
         text: meta.raw_doc.as_deref(),
     };
-    outline.push(place.module, place.loc, obj.build(), doc);
+    outline.push(
+        place.module,
+        place.loc,
+        exposed(outline, place.item),
+        obj.build(),
+        doc,
+    );
 }
 
 /// Adds a constant's or a static's record, its head written already.
@@ -657,7 +737,13 @@ fn push_value(
         path: &place.path,
         text: meta.raw_doc.as_deref(),
     };
-    outline.push(place.module, place.loc, obj.build(), doc);
+    outline.push(
+        place.module,
+        place.loc,
+        exposed(outline, place.item),
+        obj.build(),
+        doc,
+    );
 }
 
 /// Adds a record for each macro definition and invocation of the crate:
@@ -722,7 +808,13 @@ fn macros(outline: &mut Outline<'_>) {
             path: &shown,
             text: meta.raw_doc.as_deref(),
         };
-        outline.push(module, mark.loc, obj.build(), doc);
+        let public = macros::definition_name(&mark.text).is_some_and(|name| {
+            krate
+                .exported_macros
+                .iter()
+                .any(|(n, m)| *m == module && n == name)
+        });
+        outline.push(module, mark.loc, public, obj.build(), doc);
     }
 }
 

@@ -23,6 +23,7 @@ fn rendered(lib: &str) -> anyhow::Result<String> {
     let run = run(&fixture);
     let leads = leads::find(&run, &[]).leads;
     let input = RenderInput {
+        format: crate::md::Format::Jsonl,
         analysis_target: AnalysisTarget {
             run: &run,
             target: 0,

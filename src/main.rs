@@ -75,6 +75,10 @@ struct Args {
     /// folder. It is created if missing.
     #[arg(short, long, value_name = "DIR")]
     out: Option<PathBuf>,
+    /// Write each target's .md outline as Markdown sections or a fenced
+    /// block of JSON Lines records.
+    #[arg(long, value_enum, value_name = "FORMAT", default_value_t = md::Format::Markdown)]
+    markdown_format: md::Format,
 }
 
 fn main() -> ExitCode {
@@ -119,7 +123,7 @@ fn run(args: &Args) -> Result<ExitCode> {
         ambiguous,
         spelled,
         notes: quiet_notes,
-    } = pipeline::outline(&chosen, &plan, &stamp)?;
+    } = pipeline::outline(&chosen, &plan, &stamp, args.markdown_format)?;
     let written = folders::write(&files, &plan)?;
     let mut paths: Vec<String> = files.iter().map(|(p, _)| p.display().to_string()).collect();
     paths.sort();

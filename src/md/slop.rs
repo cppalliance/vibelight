@@ -1,19 +1,14 @@
-//! Writes a target's markdown outline from the run's analysis view: the
-//! stamp, review prompt and a fenced block of JSON Lines. The header and the
-//! module tree come first, then the target's leads, its public surface,
-//! which modules use which others, the outside items it names, its
-//! spellings, and its wire keys, and then the catalog of every module,
-//! declaration, member, and module item, module by module in path order
-//! and by source line inside each. The outline reads the crates only as
-//! resolve and `link` left them, before any impl is attached, and prints
-//! no body's code. A record too wide for one line continues in `more`
-//! records right after it.
+//! Builds the shared evidence for both target formats, before impls are attached.
+//! Keep the presentation independent of what the analysis retains. The JSON
+//! Lines writer splits large records only after the Markdown writer branches off.
 
 #[cfg(test)]
 mod check;
 mod facts;
 mod items;
 pub(crate) mod lists;
+mod markdown;
+mod prose;
 mod split;
 mod wire;
 
@@ -213,6 +208,7 @@ pub(crate) struct AnalysisTarget<'a> {
 /// and the run's leads, and what depends on where the run writes, which the
 /// analysis view never holds.
 pub(crate) struct RenderInput<'a> {
+    pub(crate) format: super::Format,
     pub(crate) analysis_target: AnalysisTarget<'a>,
     /// Every lead of the run; the outline prints those it is named in.
     pub(crate) leads: &'a [Lead],
@@ -244,6 +240,8 @@ pub(crate) enum Rank {
 /// One record of the catalog and the `doc` record after it, with where it
 /// sorts in its module.
 struct Entry {
+    /// Show this declaration with the API, before other declarations and body facts.
+    public: bool,
     module: ModId,
     rank: Rank,
     records: Vec<Node>,
@@ -289,19 +287,33 @@ impl<'a> Outline<'a> {
     /// Adds a catalog record of module `module`, written at `at`, with its
     /// doc text, when it has one, in a `doc` record after it. A record an
     /// expansion wrote sorts at its invocation.
-    pub(crate) fn push(&mut self, module: ModId, at: model::Loc, record: Node, doc: Doc<'_>) {
+    pub(crate) fn push(
+        &mut self,
+        module: ModId,
+        at: model::Loc,
+        public: bool,
+        record: Node,
+        doc: Doc<'_>,
+    ) {
         let krate = self.krate();
         let at = krate.real_loc(at);
         let rank = Rank::Item {
             file: krate.files[at.file].rel.replace('\\', "/"),
             line: at.line,
         };
-        self.push_ranked(rank, module, record, doc);
+        self.push_ranked(rank, module, public, record, doc);
     }
 
     /// Adds a catalog record of module `module` that sorts at `rank`, with
     /// its doc text, when it has one, in a `doc` record after it.
-    pub(crate) fn push_ranked(&mut self, rank: Rank, module: ModId, record: Node, doc: Doc<'_>) {
+    pub(crate) fn push_ranked(
+        &mut self,
+        rank: Rank,
+        module: ModId,
+        public: bool,
+        record: Node,
+        doc: Doc<'_>,
+    ) {
         let mut records = vec![record];
         if let Some(text) = doc.text {
             let mut obj = Obj::new("doc");
@@ -309,6 +321,7 @@ impl<'a> Outline<'a> {
             records.push(obj.build());
         }
         self.entries.push(Entry {
+            public,
             module,
             rank,
             records,
@@ -352,6 +365,20 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
     }
     let mut entries = outline.entries;
     entries.sort_by(|a, b| (rank[a.module].cmp(&rank[b.module])).then_with(|| a.rank.cmp(&b.rank)));
+    let target_name = match input.target_kind {
+        TargetKind::Lib => "lib",
+        TargetKind::Bin => "bin",
+        TargetKind::SingleFile => "single-file",
+    };
+    if input.format == super::Format::Markdown {
+        return Ok(markdown::render(
+            input,
+            target_name,
+            &order,
+            &entries,
+            &records,
+        ));
+    }
     let mut listed = Vec::new();
     for record in records {
         listed.extend(lines(record)?);
@@ -366,11 +393,6 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
             *span = Some((span.map_or(first, |(from, _)| from), catalog.len() - 1));
         }
     }
-    let target_name = match input.target_kind {
-        TargetKind::Lib => "lib",
-        TargetKind::Bin => "bin",
-        TargetKind::SingleFile => "single-file",
-    };
     let mut header = Obj::new("vibelight-outline");
     header
         .num("schema", SCHEMA)
