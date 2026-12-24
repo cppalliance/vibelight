@@ -33,10 +33,10 @@ pub fn place(x: u32, y: u32, z: u32) -> u32 {
 fn kept() {}
 ";
 
-/// Returns every record of the outline after its stamp line.
+/// Returns every record in the outline's evidence block.
 fn records(text: &str) -> Vec<Value> {
-    text.lines()
-        .skip(1)
+    crate::support::evidence(text)
+        .lines()
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
         .collect()
 }

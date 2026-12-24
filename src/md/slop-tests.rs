@@ -4,6 +4,7 @@
 //! every outline in a folder.
 
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,7 @@ use syn::{Expr, ExprLit, Item, Lit};
 
 use crate::analysis::tests::{fixture, run};
 use crate::md::leads;
-use crate::md::slop::check::{Mode, check};
+use crate::md::slop::check::{Mode, check, check_snapshot};
 use crate::md::slop::{AnalysisTarget, RenderInput, render};
 use crate::root::TargetKind;
 
@@ -65,8 +66,8 @@ fn a_library_prints_its_header_modules_and_one_record_per_item() {
          }\n}\n\nimpl std::fmt::Display for Point {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) \
          -> std::fmt::Result {\n        write!(f, \"secret text\")\n    }\n}\n",
     );
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[0], "*Updated 2026-01-01T00:00:00Z*");
+    assert!(text.starts_with("*Updated 2026-01-01T00:00:00Z*\n"));
+    let lines: Vec<&str> = text.lines().skip_while(|l| *l != "```jsonl").collect();
     assert!(lines[1].starts_with("{\"k\":\"vibelight-outline\",\"schema\":2,\"crate\":\""));
     assert!(
         lines[1].ends_with("\",\"target\":\"lib\",\"root\":\".\"}"),
@@ -104,6 +105,23 @@ fn a_library_prints_its_header_modules_and_one_record_per_item() {
         .unwrap();
     assert!(lines[after - 1].starts_with("{\"k\":\"struct\",\"path\":\"Point\","));
     assert_eq!(kind(&text, "impl").len(), 2);
+}
+
+#[test]
+fn module_ranges_count_the_prompt_and_every_continuation_line() {
+    let mut lib = String::new();
+    for n in 0..80 {
+        writeln!(lib, "pub mod group{n} {{ pub struct Item; }}").unwrap();
+    }
+    let text = outline(&lib);
+    assert!(text.contains(r#""k":"more","path":"modules","field":"items""#));
+    let first: Value = serde_json::from_str(kind(&text, "modules")[0]).unwrap();
+    let start = first["items"][0]["from"].as_u64().unwrap();
+    let line = text
+        .lines()
+        .nth(usize::try_from(start).unwrap() - 1)
+        .unwrap();
+    assert!(line.starts_with(r#"{"k":"mod","path":"crate","#));
 }
 
 #[test]
@@ -151,7 +169,7 @@ fn the_outline_shows_the_module_tree_its_dependencies_and_what_reaches_further()
          mod store {\n    pub(crate) const KEEP: u8 = 2;\n}\n\
          pub use engine::parse::lex;\n\n/// Runs.\npub fn go() -> u8 { engine::run::start() }\n",
     );
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.lines().skip_while(|l| *l != "```jsonl").collect();
     for item in [
         "{\"path\":\"engine\",\"from\":",
         "{\"path\":\"engine::parse\",\"vis\":\"pub\",\"eff\":\"pub(crate)\",\"from\":",
@@ -204,7 +222,9 @@ const RAW_REJECT_CASES: &[(&str, &str, &str)] = &[
     ),
     ("missing-field", ",\"rust\":\"pub struct A\"", ""),
     ("cr-line-break", "*\n", "*\r\n"),
-    ("blank-line", "*\n", "*\n\n"),
+    ("blank-line", "```jsonl\n", "```jsonl\n\n"),
+    ("missing-prompt", super::REVIEW_PROMPT, ""),
+    ("open-fence", "\n```\n", "\n"),
     ("wrong-schema", "\"schema\":2", "\"schema\":3"),
     (
         "trailing-space",
@@ -298,9 +318,10 @@ fn the_check_rejects_every_kind_of_broken_outline() {
         .iter()
         .position(|l| l.starts_with("{\"k\":\"lead\""))
         .unwrap();
+    let header = lines.iter().position(|l| *l == "```jsonl").unwrap() + 1;
     for (label, text) in [
-        ("swapped-header-modules", swapped(1, 2)),
-        ("late-lead", swapped(lead, lines.len() - 1)),
+        ("swapped-header-modules", swapped(header, header + 1)),
+        ("late-lead", swapped(lead, lines.len() - 2)),
     ] {
         assert!(check(&text, Mode::Raw).is_err(), "{label} passed:\n{text}");
     }
@@ -433,7 +454,7 @@ fn every_markdown_golden_meets_the_schema() {
     );
     for (path, mode) in found {
         let text = fs::read_to_string(&path).unwrap();
-        check(&text, mode).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        check_snapshot(&text, mode).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
     }
 }
 
@@ -457,7 +478,7 @@ fn the_inline_rooted_golden_meets_the_schema() {
             _ => None,
         })
         .expect("workspaces.rs holds ROOTED");
-    check(&rooted, Mode::NormalizedGolden).unwrap();
+    check_snapshot(&rooted, Mode::NormalizedGolden).unwrap();
 }
 
 /// Checks every outline in the folder `VIBELIGHT_CHECK_DIR` names, as a

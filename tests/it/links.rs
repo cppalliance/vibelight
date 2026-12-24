@@ -22,7 +22,7 @@ fn links_golden_matches_with_the_output_beside_the_crate() {
     let outline =
         fs::read_to_string(markdown(&out).join("links.md")).expect("the outline was written");
     for (actual, golden) in [
-        (outline, "expected.md"),
+        (crate::support::record_snapshot(&outline), "expected.md"),
         (page(&out, "links"), "expected.html"),
     ] {
         let expected = fs::read_to_string(copy.join(golden)).expect("the golden is readable");

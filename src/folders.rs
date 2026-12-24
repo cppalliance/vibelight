@@ -133,7 +133,7 @@ fn stale(dir: &Path, ext: &str, kept: &BTreeSet<&Path>) -> Vec<PathBuf> {
 }
 
 /// Tells whether a file starts like an outline: a markdown outline with a
-/// stamp line and then the outline header record; an HTML page with its
+/// stamp line and then the outline marker or legacy header; an HTML page with its
 /// stamp comment and then the doctype; one of the script files an earlier
 /// release wrote beside its page. A markdown outline of an older release
 /// counts too, so a stale one is still cleaned up: a stamp line, a blank
@@ -153,7 +153,9 @@ fn is_outline(path: &Path) -> bool {
         line.truncate(line.trim_end().len());
     }
     let stamped = stamp::is_line(&head[0]);
-    (stamped && head[0].starts_with('*') && head[1].starts_with(HEADER))
+    (stamped
+        && head[0].starts_with('*')
+        && (head[1] == crate::md::slop::MARKER || head[1].starts_with(HEADER)))
         || (stamped && head[0].starts_with("<!--") && head[1] == "<!DOCTYPE html>")
         || OLD_SCRIPTS.iter().any(|start| head[0].starts_with(start))
         || is_anchor(&head[0])
@@ -161,7 +163,7 @@ fn is_outline(path: &Path) -> bool {
         || (head[0] == index::HEADING && head[1].is_empty() && head[2].starts_with(index::OPENING))
 }
 
-/// How the header record on a markdown outline's second line starts.
+/// How the second line of a pre-prompt outline starts.
 const HEADER: &str = "{\"k\":\"vibelight-outline\",";
 
 /// How the script files of earlier releases start, which the folder's one
@@ -264,6 +266,19 @@ mod tests {
             "{\"k\":\"vibelight-outline\",\"schema\":1,\"crate\":\"a\",\"target\":\"lib\"}";
         let cases = [
             (
+                "prompt.md",
+                format!(
+                    "*Updated 2026-01-01T00:00:00Z*\n{}\n\n# Review\n",
+                    crate::md::slop::MARKER
+                ),
+                true,
+            ),
+            (
+                "notes-with-marker.md",
+                format!("{}\n", crate::md::slop::MARKER),
+                false,
+            ),
+            (
                 "new.md",
                 format!("*Updated 2026-01-01T00:00:00Z*\n{header}\n"),
                 true,
@@ -297,7 +312,11 @@ mod tests {
         let kept: BTreeSet<&Path> = [kept_path.as_path()].into();
         assert_eq!(
             stale(dir, "md", &kept),
-            [dir.join("old.md"), dir.join("oldest.md")]
+            [
+                dir.join("old.md"),
+                dir.join("oldest.md"),
+                dir.join("prompt.md")
+            ]
         );
     }
 }

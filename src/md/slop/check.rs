@@ -1,5 +1,5 @@
 //! Checks a markdown outline against its schema, for the tests: the stamp
-//! line, then one record per line of at most [`LINE_CAP`] characters that
+//! line, prompt and fenced records, each of at most [`LINE_CAP`] characters that
 //! parses as a [`Node`] matching the schema with no unknown or missing key
 //! and prints back the same. Each `more` record follows its owner or the
 //! owner's last part, with the next part number, and adds to a field the
@@ -604,6 +604,23 @@ pub(crate) fn join(record: &mut Node, more: &Node) -> Result<(), String> {
 
 /// Checks a whole outline, naming the first line that breaks the schema.
 pub(crate) fn check(text: &str, mode: Mode) -> Result<(), String> {
+    let (stamp, body) = text.split_once('\n').ok_or("missing stamp")?;
+    let prefix = super::preamble();
+    let records = body
+        .strip_prefix(&prefix)
+        .ok_or("missing review prompt")?
+        .strip_suffix("```\n")
+        .ok_or("missing closing fence")?;
+    check_records(stamp, records, prefix.lines().count(), mode)
+}
+
+/// Record snapshots omit the shared prompt and use the corresponding line numbers.
+pub(crate) fn check_snapshot(text: &str, mode: Mode) -> Result<(), String> {
+    let (stamp, body) = text.split_once('\n').ok_or("missing stamp")?;
+    check_records(stamp, body, 0, mode)
+}
+
+fn check_records(stamp: &str, text: &str, offset: usize, mode: Mode) -> Result<(), String> {
     if text.contains('\r') {
         return Err("the outline holds a CR".to_owned());
     }
@@ -612,15 +629,14 @@ pub(crate) fn check(text: &str, mode: Mode) -> Result<(), String> {
     };
     let lines: Vec<&str> = body.split('\n').collect();
     if let Some(n) = lines.iter().position(|line| line.is_empty()) {
-        return Err(format!("line {} is blank", n + 1));
+        return Err(format!("line {} is blank", n + offset + 2));
     }
-    let stamp = lines[0];
     if !(stamp.starts_with("*Updated ") && stamp.ends_with('*')) {
         return Err("line 1 is no stamp line".to_owned());
     }
     let mut joined: Vec<Joined> = Vec::new();
-    for (n, line) in lines.iter().enumerate().skip(1) {
-        let at = n + 1;
+    for (n, line) in lines.iter().enumerate() {
+        let at = n + offset + 2;
         if line.chars().count() > LINE_CAP {
             return Err(format!("line {at} is wider than {LINE_CAP} characters"));
         }
@@ -656,7 +672,7 @@ pub(crate) fn check(text: &str, mode: Mode) -> Result<(), String> {
     order(&records, &starts, mode)?;
     leads(&records)?;
     docs(&records, &starts)?;
-    ranges(&records, &starts, lines.len())
+    ranges(&records, &starts, lines.len() + offset + 1)
 }
 
 /// Reads one line as a schema-valid [`Node`] that prints back the same.
@@ -691,12 +707,12 @@ fn order(records: &[Node], starts: &[usize], mode: Mode) -> Result<(), String> {
         .first()
         .filter(|r| kind_of(r) == "vibelight-outline")
     else {
-        return Err("line 2 is no header".to_owned());
+        return Err("first record is no header".to_owned());
     };
     let schema = usize_field(header, "schema");
     let dir = header.get("dir").and_then(Node::text);
     if schema != Some(SCHEMA as usize) || dir == Some(".") {
-        return Err("line 2 has another schema or a `.` folder".to_owned());
+        return Err("header has another schema or a `.` folder".to_owned());
     }
     let root = header.get("root").and_then(Node::text);
     let fine = match mode {
@@ -704,10 +720,10 @@ fn order(records: &[Node], starts: &[usize], mode: Mode) -> Result<(), String> {
         Mode::NormalizedGolden => root.is_none(),
     };
     if !fine {
-        return Err(format!("line 2 breaks the {mode:?} rules for `root`"));
+        return Err(format!("header breaks the {mode:?} rules for `root`"));
     }
-    if records.get(1).map(kind_of) != Some("modules") || starts.get(1) != Some(&3) {
-        return Err("line 3 is no modules record".to_owned());
+    if records.get(1).map(kind_of) != Some("modules") || starts.get(1) != Some(&(starts[0] + 1)) {
+        return Err("header must be followed by the modules record".to_owned());
     }
     for (n, pair) in records.windows(2).enumerate() {
         let (a, b) = (section(&pair[0]), section(&pair[1]));
@@ -792,7 +808,7 @@ fn ranges(records: &[Node], starts: &[usize], last: usize) -> Result<(), String>
         .filter(|r| kind_of(r) == "modules")
         .and_then(|r| r.get("items"))
     else {
-        return Err("line 3 is no modules record".to_owned());
+        return Err("missing module list".to_owned());
     };
     let first = records.iter().position(|r| section(r) == CATALOG);
     let mut next = first.map_or(last + 1, |i| starts[i]);

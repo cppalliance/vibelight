@@ -60,7 +60,9 @@ Press `/` to search. The report follows your system theme unless you choose **Li
 
 ## Give the model a different job
 
-While you review the design, an agent can investigate the details. VibeLight writes a second report in **`.vibelight/md/`**. Start the agent with the [companion prompt](tools/vibelight.md) and name the crates you want it to review.
+Give an agent a single **`.vibelight/md/<target>.md`** file and ask it to carry out the review. Each file opens with a [short prompt](src/md/review.md) and includes the evidence for that target. The agent starts as a caller, checks the promises in the comments against the API, and proposes specific changes in priority order. Each proposal should explain what gets easier, who must migrate and how to test the result.
+
+For a coordinated review across crates, use the [companion prompt](tools/vibelight.md). The [library review guide](review%20guide.md) explains the principles behind both workflows.
 
 The index in `.vibelight/md/index.md` lists the targets and how they use one another. Each target’s outline includes private declarations, comments, observed callers, and evidence from function bodies. It also flags possible cleanup work, such as types with the same shape or functions with only one observed caller.
 

@@ -308,7 +308,7 @@ pub(crate) fn read_plain(out: &Path) -> Vec<(String, String)> {
         .into_iter()
         .map(|(name, text)| {
             let plain = if has_ext(&name, "md") {
-                normalize_outline(&text)
+                normalize_outline(&record_snapshot(&text))
             } else {
                 strip_html_links(&text)
             };
@@ -372,6 +372,35 @@ pub(crate) fn rust_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Check the shared instructions once per report, independently of the record goldens.
+pub(crate) fn evidence(md: &str) -> &str {
+    let (_, body) = md.split_once('\n').expect("the outline has a stamp");
+    let prompt = include_str!("../../src/md/review.md").trim();
+    let prefix = format!("<!-- vibelight-outline -->\n\n{prompt}\n\n```jsonl\n");
+    body.strip_prefix(&prefix)
+        .expect("the embedded review prompt")
+        .strip_suffix("```\n")
+        .expect("the evidence block closes")
+}
+
+/// Keep snapshots independent of prompt edits. Rebase physical module ranges
+/// to the snapshot, which has only the stamp before its JSON records.
+pub(crate) fn record_snapshot(md: &str) -> String {
+    let data = evidence(md);
+    let offset = md.lines().count() - data.lines().count() - 2;
+    let mut out = String::from(md.split_inclusive('\n').next().expect("the stamp"));
+    for line in data.split_inclusive('\n') {
+        if line.starts_with(r#"{"k":"modules","#)
+            || line.starts_with(r#"{"k":"more","path":"modules","field":"items","#)
+        {
+            out.push_str(&normalize_record(line, false, offset));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 /// Normalizes a markdown outline for its golden. The stamp line stays, the
 /// header loses its `root`, and on every record line each structural
 /// location string ends in line 0 and each `line` value becomes 0. A
@@ -386,7 +415,7 @@ pub(crate) fn normalize_outline(md: &str) -> String {
         if n == 0 {
             out.push_str(line);
         } else {
-            out.push_str(&normalize_record(line, n == 1));
+            out.push_str(&normalize_record(line, n == 1, 0));
         }
     }
     out
@@ -415,7 +444,7 @@ fn zero_line(text: &str) -> String {
 
 /// Normalizes one compact JSON record, whose text outside its strings is
 /// ASCII; the header also loses its `root`.
-fn normalize_record(line: &str, header: bool) -> String {
+fn normalize_record(line: &str, header: bool, offset: usize) -> String {
     let bytes = line.as_bytes();
     let mut out = String::with_capacity(line.len());
     // Each open object or array, with the key whose value it is.
@@ -451,10 +480,16 @@ fn normalize_record(line: &str, header: bool) -> String {
             out.push_str(text);
             out.push(':');
             i = end + 1;
-            if key == "line" {
-                out.push('0');
+            if key == "line" || (offset > 0 && matches!(key.as_str(), "from" | "to")) {
+                let start = i;
                 while bytes.get(i).is_some_and(u8::is_ascii_digit) {
                     i += 1;
+                }
+                if key == "line" {
+                    out.push('0');
+                } else {
+                    let n: usize = line[start..i].parse().expect("a module line number");
+                    out.push_str(&(n - offset).to_string());
                 }
             }
             continue;
@@ -483,7 +518,12 @@ fn normalize_record(line: &str, header: bool) -> String {
 /// continues a `locs` array.
 pub(crate) fn locations(md: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for line in md.lines().skip(1) {
+    let records = if md.contains("\n```jsonl\n") {
+        evidence(md)
+    } else {
+        md.split_once('\n').expect("a record snapshot").1
+    };
+    for line in records.lines() {
         let value: Value = serde_json::from_str(line).expect("a record is JSON");
         let field = value["field"].as_str().unwrap_or_default();
         if value["k"] == "more" && field.rsplit('.').next() == Some("locs") {
@@ -524,7 +564,10 @@ fn collect_locations(value: &Value, out: &mut Vec<String>) {
 /// Returns the header's `root` of a markdown outline: the crate's folder
 /// from the markdown folder.
 pub(crate) fn root_of(md: &str) -> String {
-    let header = md.lines().nth(1).expect("an outline has a header");
+    let header = evidence(md)
+        .lines()
+        .next()
+        .expect("an outline has a header");
     let value: Value = serde_json::from_str(header).expect("the header is JSON");
     value["root"]
         .as_str()

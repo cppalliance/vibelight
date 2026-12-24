@@ -1,5 +1,5 @@
 //! Writes a target's markdown outline from the run's analysis view: the
-//! stamp line, then one compact JSON record per line. The header and the
+//! stamp, review prompt and a fenced block of JSON Lines. The header and the
 //! module tree come first, then the target's leads, its public surface,
 //! which modules use which others, the outside items it names, its
 //! spellings, and its wire keys, and then the catalog of every module,
@@ -35,6 +35,14 @@ use crate::stamp;
 
 /// The schema version the outline header carries.
 pub(crate) const SCHEMA: u32 = 2;
+
+/// Kept separate from the record schema so the review can evolve on its own.
+const REVIEW_PROMPT: &str = include_str!("review.md");
+pub(crate) const MARKER: &str = "<!-- vibelight-outline -->";
+
+fn preamble() -> String {
+    format!("{MARKER}\n\n{}\n\n```jsonl\n", REVIEW_PROMPT.trim())
+}
 
 /// A source line, written as one string: `<file>:<line>`, or
 /// `<stem>:<file>:<line>` for a file of another target of the run. The
@@ -376,9 +384,11 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
         .opt_num("quieted", (input.quieted > 0).then_some(input.quieted));
     let header = serde_json::to_string(&header.build())?;
     let accesses = &target.run.accesses[target.target];
-    let modules = modules(krate, accesses, &order, &spans, listed.len())?;
     let mut out = stamp::markdown(input.stamp);
     out.push('\n');
+    out.push_str(&preamble());
+    let before_catalog = out.lines().count() + 1 + listed.len();
+    let modules = modules(krate, accesses, &order, &spans, before_catalog)?;
     for line in [&header]
         .into_iter()
         .chain(&modules)
@@ -388,6 +398,7 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
         out.push_str(line);
         out.push('\n');
     }
+    out.push_str("```\n");
     Ok(out)
 }
 
@@ -408,19 +419,18 @@ fn lines(record: Node) -> Result<Vec<String>> {
 
 /// Writes the modules record, whose ranges count the lines it takes
 /// itself. `spans` holds each module's first and last line in the catalog,
-/// counted from 0, and `listed` lines sit between the modules record and
-/// the catalog.
+/// counted from 0. `before_catalog` excludes the modules record itself.
 fn modules(
     krate: &Crate,
     accesses: &Accesses,
     order: &[ModId],
     spans: &[Option<(usize, usize)>],
-    listed: usize,
+    before_catalog: usize,
 ) -> Result<Vec<String>> {
     let reach: Vec<_> = (order.iter()).map(|&m| reach(krate, accesses, m)).collect();
     let mut taken = 1;
     for _ in 0..8 {
-        let before = 2 + taken + listed;
+        let before = before_catalog + taken;
         let items = (order.iter().zip(&reach))
             .map(|(&m, (vis, eff))| {
                 let mut item = Obj::empty();

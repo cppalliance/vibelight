@@ -127,7 +127,7 @@ When the folder is vibelight's own, the config's or the default `.vibelight`, ra
 
 Every Markdown outline and each page of Full outline starts with a stamp, the UTC time its content last changed, such as `*Updated 2026-01-01T00:00:00Z*` in markdown, an `<!-- Updated ... -->` comment that opens `index.html`, and a line at the top of each page's content. `index.md`, the `.gitignore`, the search index, and the app have none. A run rewrites a file only when its content changed, so the stamp moves only with the content. Inside `index.html` each page keeps its own stamp, so a page that did not change keeps its stamp when another page did, and the comment that opens the file moves with any change to it. The time comes from `SOURCE_DATE_EPOCH` when it is set, for reproducible builds, and otherwise from the clock; a value that is not a whole number of seconds stops the run before it writes anything.
 
-The folder holds what the last run wrote. After writing, a run removes each outline that no crate of the run writes any more, such as the files of a crate that was renamed, removed, or excluded, with a `note:` line for each. Only files that start the way every outline does count: in `md`, a `.md` file with the stamp line and then the `vibelight-outline` header record, or an outline of the older markdown format, whose crate anchor opens the file or follows the stamp and a blank line; in the folder, an `.html` file with the stamp comment and then the doctype. So a README beside them, other file types, and the index in `md` are left alone. A run that names one crate leaves only that crate's files, so use `-o` for a one-off outline of a crate the config leaves out.
+The folder holds what the last run wrote. After writing, a run removes each outline that no crate of the run writes any more, such as the files of a crate that was renamed, removed, or excluded, with a `note:` line for each. Only files that start the way every outline does count: in `md`, a `.md` file with the stamp line followed by the `<!-- vibelight-outline -->` marker or the legacy `vibelight-outline` header record, or an outline of the older markdown format, whose crate anchor opens the file or follows the stamp and a blank line; in the folder, an `.html` file with the stamp comment and then the doctype. So a README beside them, other file types, and the index in `md` are left alone. A run that names one crate leaves only that crate's files, so use `-o` for a one-off outline of a crate the config leaves out.
 
 Earlier releases wrote the markdown and `index.md` in the folder itself and the HTML in its `html` folder. A run removes what such a release left there, with one `note:` line that counts the files and says where the HTML and the markdown are now: in the folder, each markdown outline and an `index.md` that starts the way the index does; in `html`, the `.html` file, and the `.js` files that releases before it wrote beside it: a page's data file, whose first line is a `vibelightPage(` call, the search index, whose first line is a `vibelightSearch(` call, and the app, whose first line starts with `// vibelight: `. The `html` folder goes too when that leaves it empty. Any other file in either place is left alone.
 
@@ -211,7 +211,9 @@ A section shows up only when it has something in it. Only the HTML file links ty
 
 ### Markdown records
 
-The markdown has no sections. After the stamp, every line is one record, in this order:
+The per-target files in `md/` are standalone review prompts. Each starts with the update stamp and the `<!-- vibelight-outline -->` marker. VibeLight embeds [the review instructions](src/md/review.md) at compile time. A model can review one file without the workspace prompt. Give it source access to verify claims about behavior and callers. The workspace index remains a directory of targets.
+
+The evidence follows the instructions in a fenced `jsonl` block. A script should read from the line after the opening three-backtick fence marked `jsonl` through the line before the closing fence. Older consumers that skip only the timestamp need to change. The JSON records retain schema 2 and the following order.
 
 - **Header:** a `vibelight-outline` record with the schema version, the crate's name, the kind of target (`lib`, `bin`, or `single-file`), `dir`, the crate's folder below the base of the run (left out for the base itself), `root`, the crate's folder from the markdown folder, and `quieted`, how many leads the config's `quiet` entries dropped from the file, when there are any.
 - **Modules:** a `modules` record that is the module tree: each module's `path`, its written `vis` (left out for the root and for no keyword), its `eff` when the modules around it let it reach less than written, and its range of lines in the file, so a reader can open one module at a time.
@@ -236,7 +238,7 @@ A re-export line (`using ...`) links to a function, constant, or static of this 
 
 ### The markdown notation
 
-The markdown is JSON Lines: after the stamp, every line is one compact JSON object, with no blank lines, indentation, or wrapping, so a model can read it a line at a time and a script can parse it. `k` names the kind of record, and `path` names its owner, an item path below the crate root, such as `contract::args::ArgDecl`, with `crate` for the root itself. The header's `schema` is 2. A reach is spelled from the node's own module: `pub` for anywhere, `pub(crate)` for the crate, `pub(self)` for the module itself, `pub(super)` for its parent, and `pub(in crate::a::b)` for another module around it.
+Inside the evidence block each line is one compact JSON object. Module ranges use one-based inclusive line numbers in the complete Markdown file, including the stamp, marker, prompt and opening fence. `k` names the kind of record, and `path` names its owner, an item path below the crate root, such as `contract::args::ArgDecl`, with `crate` for the root itself. The header's `schema` is 2. A reach is spelled from the node's own module: `pub` for anywhere, `pub(crate)` for the crate, `pub(self)` for the module itself, `pub(super)` for its parent, and `pub(in crate::a::b)` for another module around it.
 
 A type's whole shape is one `rust` string, such as `pub struct Point { pub x: i32, pub y: i32, label: String }`, and a trait's `rust` is its header, with each trait item a record of its own. Each function's signature is one `sig` string with its `where` clause inline, and a trait impl's function also has `impl`, the impl header. An `impl` record is the impl header, with the `locs` of every block that writes it. A constant or static has a `value` only when its initializer is one literal of at most 100 characters. `attrs` lists the attributes that shape an API or its wire format, `derives` the derived traits, and `attributes` the attribute macros, with `cfgs` and `lints` beside them and `test_support` on test-support code. Plain comments above a declaration are in its `comment` field, comments with nothing after them in a module, type, or impl body are in `dangling`, and parameter comments are in `param_docs`.
 
@@ -244,7 +246,7 @@ A doc is a `doc` record of its own, never a field, because some tools cut long l
 
 Since some tools cut long lines short, no line is longer than 900 characters. A record that would be keeps the fields that name it and as much of its widest field as fits, and `more` records right after it carry the rest. Each names its owner by `path`, or a lead by its first subject and its `id`, names the `field` it continues, such as `locs` or `spellings.3.locs` for one element's field, counts its `part` from 2, and holds either `items`, whole elements to add to that array, or `text`, a piece to add to that string. The `modules` ranges count these lines too.
 
-Here are the first four lines of the outline of a small test crate, then the root module's record, a struct, its impl, a method, and a struct that a macro writes, from further down:
+This excerpt from the small `links` fixture shows a few records. The test snapshot omits the shared prompt and fences and adjusts the module ranges to match.
 
 ```text
 *Updated 2026-01-01T00:00:00Z*
@@ -264,7 +266,7 @@ Here are the first four lines of the outline of a small test crate, then the roo
 {"k":"doc","path":"Needle","text":"A needle the macro writes."}
 ```
 
-The `modules` record says lines 16 to 33 hold the root module and lines 34 to 39 hold `parts`, counting the stamp as line 1, and `parts` has no `vis` because its `mod` line has no keyword. Line 16, the root's `mod` record, says the root declares three types, all `pub`. `Needle` is written by the `needle!` invocation on line 30. The run wrote into `out` inside the crate, so the outline sits in `out/md`, its `root` is `../..`, and `src/lib.rs:6` opens as `../../src/lib.rs` at line 6.
+In this snapshot the `modules` record says lines 16 to 33 hold the root module and lines 34 to 39 hold `parts`, counting the stamp as line 1, and `parts` has no `vis` because its `mod` line has no keyword. Line 16, the root's `mod` record, says the root declares three types, all `pub`. `Needle` is written by the `needle!` invocation on line 30. The run wrote into `out` inside the crate, so the outline sits in `out/md`, its `root` is `../..`, and `src/lib.rs:6` opens as `../../src/lib.rs` at line 6.
 
 ### The HTML notation
 

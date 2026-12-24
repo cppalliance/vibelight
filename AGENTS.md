@@ -22,7 +22,8 @@ Use John Ousterhout’s idea of **deep modules** from *A Philosophy of Software 
 
 - Preserve the broader analysis, including private declarations, comments, cross-crate uses, and body facts. Never apply the HTML visibility filter to the shared model. Keep signatures and shapes readable as one line of Rust without bodies.
 - Treat leads as evidence to verify. An item with no observed uses may still have callers. Keep lead IDs and the glossary in `tools/vibelight.md` synchronized.
-- After the timestamp, each line is a JSON record. For record changes, update the writer in `src/md/slop.rs` or its submodules, the schema checks in `src/md/slop/check.rs`, and the goldens together. Markdown goldens omit links and the header’s `root`, and use zero for source lines.
+- Each target’s Markdown starts with a timestamp, an outline marker and the standalone review prompt embedded from [src/md/review.md](src/md/review.md). Keep its recommendations actionable and test prompt changes against [the review exercise](research/dispatch-review.md).
+- The fenced `jsonl` block contains one record per line. Module ranges count physical lines including the prompt. For record changes, update the writer in `src/md/slop.rs` or its submodules, the schema checks in `src/md/slop/check.rs`, and the goldens together. Record goldens omit the shared prompt and fences, rebase ranges, omit links and the header’s `root`, and use zero for source lines.
 
 ## Protect the output contracts
 
