@@ -110,6 +110,13 @@ pub(crate) fn surface(outline: &Outline<'_>) -> Vec<Node> {
                 obj.str("stem", &run.targets[target].stem)
                     .str("definition", run.path(id).join("::"))
                     .opt_str("summary", run.summary(id));
+                if run.on_surface(id) {
+                    let module = match cross.reach {
+                        model::Reach::Decl(d) => run.krates[target].decls[d].module,
+                        model::Reach::Value(at) => at.module,
+                    };
+                    obj.num("module", module);
+                }
                 if let Some(loc) = run.loc(id) {
                     let mut loc = outline.loc(target, loc);
                     loc.stem = None;

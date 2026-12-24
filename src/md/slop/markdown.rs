@@ -12,9 +12,12 @@ use super::facts::module_path;
 use super::prose::{code, detail, fence};
 use super::{Entry, MARKER, ModId, Node, REVIEW_PROMPT, RenderInput, reach};
 
+/// Use numeric module IDs so duplicate module names, punctuation and raw
+/// identifiers never depend on a particular viewer's heading slug rules.
+const SECTIONS: [&str; 3] = ["api", "internal", "evidence"];
+
 pub(super) fn render(
     input: &RenderInput<'_>,
-    target_name: &str,
     order: &[ModId],
     entries: &[Entry],
     records: &[Node],
@@ -31,7 +34,12 @@ pub(super) fn render(
         "<!-- vibelight-markdown version=\"1\" glossary=\"{}\" -->\n",
         super::SCHEMA
     );
-    let _ = writeln!(out, "## {} · {target_name}\n", code(&krate.name));
+    let (kind, api_title) = match input.target_kind {
+        TargetKind::Lib => ("Library crate", "Public API"),
+        TargetKind::Bin => ("Binary target", "Visible declarations"),
+        TargetKind::SingleFile => ("Rust source file", "Visible declarations"),
+    };
+    let _ = writeln!(out, "## {kind} {}\n", code(&krate.name));
     let _ = write!(out, "Source root {}", code(&input.root));
     if input.shown_dir != "." {
         let _ = write!(out, " · directory {}", code(&input.shown_dir));
@@ -40,14 +48,10 @@ pub(super) fn render(
         let _ = write!(out, " · {} leads quieted", input.quieted);
     }
     out.push_str("\n\n");
-    let api_title = match input.target_kind {
-        TargetKind::Lib => "Public API",
-        TargetKind::Bin | TargetKind::SingleFile => "Visible declarations",
-    };
     if !matches!(input.target_kind, TargetKind::Lib) {
         out.push_str("Visibility is local to this target. No library exports were computed.\n\n");
     }
-    out.push_str("The left column gives source lines. Headings use definition paths. Shapes include private fields. Body counts are statements/tokens.\n\n");
+    out.push_str("The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields.\n\n");
     out.push_str("| Module | Access | API | Other declarations | Evidence |\n| --- | --- | --- | --- | --- |\n");
 
     // One index row per module. Counting these rows first means ranges need
@@ -74,20 +78,25 @@ pub(super) fn render(
                 continue;
             }
             if !started {
+                let start = body.len();
                 let _ = writeln!(body, "## {title}\n");
-                next += 2;
+                if section == 2 {
+                    body.push_str("Body sizes count statements and tokens. For example, `3/40` means three statements and forty tokens. Direct callers can omit method calls and indirect uses.\n\n");
+                }
+                next += body[start..].lines().count();
                 started = true;
             }
-            let heading = format!("### {}\n\n", code(&path));
             let from = next;
-            next += 2 + block.lines().count();
-            body.push_str(&heading);
-            body.push_str(&block);
-            if !body.ends_with("\n\n") {
-                body.push('\n');
-                next += 1;
-            }
-            let to = next - 2;
+            let start = body.len();
+            let _ = writeln!(
+                body,
+                "### {} <a id=\"{}-{module}\"></a>\n\n{}\n",
+                code(&path),
+                SECTIONS[section],
+                block.trim_end()
+            );
+            next += body[start..].lines().count();
+            let to = next - 2; // Last nonblank line before the following section.
             ranges[module][section] = Some((from, to));
         }
     }
@@ -101,9 +110,9 @@ pub(super) fn render(
             let _ = write!(access, " → {}", code(&eff));
         }
         let _ = write!(out, "| {} | {access} |", code(&path));
-        for span in ranges[m] {
+        for (section, span) in SECTIONS.iter().zip(ranges[m]) {
             if let Some((from, to)) = span {
-                let _ = write!(out, " {from}–{to} |");
+                let _ = write!(out, " [{from}–{to}](#{section}-{m}) |");
             } else {
                 out.push_str(" — |");
             }
@@ -139,7 +148,10 @@ fn paths(out: &mut String, records: &[Node]) {
                 .chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
             {
-                let _ = write!(out, " → [{label}]({stem}.md)");
+                let fragment = r
+                    .get("module")
+                    .map_or_else(String::new, |m| format!("#api-{}", m.plain()));
+                let _ = write!(out, " → [{label}]({stem}.md{fragment})");
             } else {
                 let _ = write!(out, " → {label}");
             }

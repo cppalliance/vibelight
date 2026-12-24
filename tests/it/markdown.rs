@@ -16,10 +16,18 @@ fn check_ranges(text: &str) {
             if *span == "—" {
                 continue;
             }
-            let (a, b) = span.split_once('–').expect("inclusive range");
+            let (range, destination) = span
+                .strip_prefix('[')
+                .and_then(|link| link.strip_suffix(')'))
+                .and_then(|link| link.split_once("](#"))
+                .expect("range link");
+            let (a, b) = range.split_once('–').expect("inclusive range");
             let from: usize = a.parse().expect("first line");
             let to: usize = b.parse().expect("last line");
-            assert_eq!(lines[from - 1], format!("### {}", cells[0]));
+            assert_eq!(
+                lines[from - 1],
+                format!("### {} <a id=\"{destination}\"></a>", cells[0])
+            );
             assert!(from < to && !lines[to - 1].is_empty());
             assert!(to == lines.len() || lines[to].is_empty());
             checked += 1;
@@ -54,9 +62,9 @@ fn default_run_starts_with_the_review_then_the_contract_and_verification() {
             assert!(declarations.contains("pub struct Meter"));
             assert!(text.contains("## External references\n"));
         } else if name == "facade" {
-            assert!(paths.contains("[`alpha::Meter`](alpha.md) · `src/lib.rs:6`"));
+            assert!(paths.contains("[`alpha::Meter`](alpha.md#api-0) · `src/lib.rs:6`"));
             assert!(paths.contains("A meter that reads a gauge of beta."));
-            assert!(paths.contains("[`beta::parts::Gauge`](beta.md)"));
+            assert!(paths.contains("[`beta::parts::Gauge`](beta.md#api-1)"));
         }
         check_ranges(&text);
     }

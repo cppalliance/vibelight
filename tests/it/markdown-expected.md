@@ -1,14 +1,14 @@
 <!-- vibelight-markdown version="1" glossary="2" -->
 
-## `alpha` · lib
+## Library crate `alpha`
 
 Source root `../../crates/alpha` · directory `crates/alpha`
 
-The left column gives source lines. Headings use definition paths. Shapes include private fields. Body counts are statements/tokens.
+The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields.
 
 | Module | Access | API | Other declarations | Evidence |
 | --- | --- | --- | --- | --- |
-| `crate` | root | 51–85 | — | 89–95 |
+| `crate` | root | [51–85](#api-0) | — | [91–97](#evidence-0) |
 
 ## Public paths
 
@@ -17,7 +17,7 @@ The left column gives source lines. Headings use definition paths. Shapes includ
 
 ## Public API
 
-### `crate`
+### `crate` <a id="api-0"></a>
 
 `src/lib.rs`
 
@@ -55,7 +55,9 @@ The left column gives source lines. Headings use definition paths. Shapes includ
 
 ## Implementation and uses
 
-### `crate`
+Body sizes count statements and tokens. For example, `3/40` means three statements and forty tokens. Direct callers can omit method calls and indirect uses.
+
+### `crate` <a id="evidence-0"></a>
 
 ```text
 crate  src/lib.rs:1 | types 2 | mix pub 2

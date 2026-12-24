@@ -375,20 +375,14 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
     }
     let mut entries = outline.entries;
     entries.sort_by(|a, b| (rank[a.module].cmp(&rank[b.module])).then_with(|| a.rank.cmp(&b.rank)));
+    if input.format == super::Format::Markdown {
+        return Ok(markdown::render(input, &order, &entries, &records));
+    }
     let target_name = match input.target_kind {
         TargetKind::Lib => "lib",
         TargetKind::Bin => "bin",
         TargetKind::SingleFile => "single-file",
     };
-    if input.format == super::Format::Markdown {
-        return Ok(markdown::render(
-            input,
-            target_name,
-            &order,
-            &entries,
-            &records,
-        ));
-    }
     let mut listed = Vec::new();
     for record in records {
         listed.extend(lines(record)?);
