@@ -200,6 +200,9 @@ struct Row {
     description: String,
 }
 
+/// Group declarations by the public path a caller uses, including module aliases.
+type Children<'a> = BTreeMap<&'a [String], Vec<&'a Export<'a>>>;
+
 type Tables = BTreeMap<&'static str, Vec<Row>>;
 
 fn table(out: &mut String, title: &str, rows: &[Row], mut nav: Option<&mut String>) {
@@ -304,24 +307,62 @@ impl View<'_> {
                 intro.push_str("</div>");
             }
         }
-        let mut groups = Tables::new();
+        let mut children = Children::new();
+        for item in list {
+            if let Some((_, parent)) = item.entry.path.split_last() {
+                children.entry(parent).or_default().push(item);
+            }
+        }
         let mut sections = String::new();
         self.search.push((self.index, "overview".to_owned()));
-        for item in list {
+        if list.is_empty() {
+            intro.push_str(
+                "<p>No public exports. Open Full outline to inspect the source declarations.</p>",
+            );
+        } else {
+            intro.push_str(&self.scope(&[], &mut children, &mut nav, &mut sections));
+        }
+        format!("{nav}</nav><main>{intro}</section>{sections}</main>")
+    }
+
+    /// Each overview lists its immediate exports. Keep the module tree in
+    /// the sidebar, but put every page at the same level in the document.
+    fn scope(
+        &mut self,
+        path: &[String],
+        children: &mut Children<'_>,
+        nav: &mut String,
+        sections: &mut String,
+    ) -> String {
+        // Different cfgs may declare the same module path. Emit each child id once.
+        let Some(exports) = children.remove(path) else {
+            return String::new();
+        };
+        let mut groups = Tables::new();
+        let mut modules = Vec::new();
+        for item in &exports {
             self.search.push((self.index, item.id.clone()));
+            if let Kind::Module(m) = item.entry.kind {
+                modules.push((*item, m));
+                continue;
+            }
             let mut member_ids = Vec::new();
-            let (label, description) = self.item(&mut sections, item, &mut member_ids);
+            let (label, description) = self.item(sections, item, &mut member_ids);
             self.search
                 .extend(member_ids.into_iter().map(|id| (self.index, id)));
             groups.entry(label).or_default().push(Row {
-                name: item.path.clone(),
+                name: item.entry.path[path.len()].clone(),
                 id: item.id.clone(),
                 description,
             });
         }
-        if groups.is_empty() {
-            intro.push_str(
-                "<p>No public exports. Open Full outline to inspect the source declarations.</p>",
+        let mut intro = String::new();
+        let root_group = path.is_empty() && !modules.is_empty() && exports.len() > modules.len();
+        if root_group {
+            let _ = write!(
+                nav,
+                "<details class=\"scope\"><summary>Crate root <small>{}</small></summary>",
+                exports.len() - modules.len()
             );
         }
         for label in [
@@ -333,15 +374,82 @@ impl View<'_> {
             "Functions",
             "Constants",
             "Statics",
-            "Modules",
             "Macros",
             "Re-exports",
         ] {
             if let Some(rows) = groups.get(label) {
-                table(&mut intro, label, rows, Some(&mut nav));
+                table(&mut intro, label, rows, Some(nav));
             }
         }
-        format!("{nav}</nav><main>{intro}</section>{sections}</main>")
+        if root_group {
+            nav.push_str("</details>");
+        }
+        if !modules.is_empty() {
+            let _ = write!(nav, "<h3>Modules <small>{}</small></h3>", modules.len());
+            let mut rows = Vec::new();
+            // Surface entries are already in alphabetical path order.
+            for (item, m) in modules {
+                let name = &item.entry.path[path.len()];
+                let key = item.entry.path.as_slice();
+                let count = children.get(key).map_or(0, Vec::len);
+                let link = format!("<a href=\"#{}\">{}</a>", attr(&item.id), escape(name));
+                let mut body = String::new();
+                if count == 0 {
+                    nav.push_str(&link);
+                } else {
+                    let _ = write!(
+                        nav,
+                        "<details class=\"scope\"><summary>{link}<small>{count}</small></summary>"
+                    );
+                    body = self.scope(key, children, nav, sections);
+                    nav.push_str("</details>");
+                }
+                let description = self.module_page(sections, item, m, &body);
+                rows.push(Row {
+                    name: name.clone(),
+                    id: item.id.clone(),
+                    description,
+                });
+            }
+            table(&mut intro, "Modules", &rows, None);
+        }
+        intro
+    }
+
+    fn module_page(
+        &self,
+        sections: &mut String,
+        item: &Export<'_>,
+        m: usize,
+        body: &str,
+    ) -> String {
+        let owner = &self.owners[self.index];
+        let module = &owner.krate.modules[m];
+        let description = summary(&module.docs, &self.page(self.index));
+        let loc = source(
+            owner,
+            module.inline.unwrap_or(Loc {
+                file: module.file,
+                line: 1,
+            }),
+        );
+        let _ = write!(
+            sections,
+            "<section id=\"{}\" hidden><div class=\"heading\"><h1><em>mod</em> {}</h1>{loc}</div>",
+            attr(&item.id),
+            escape(&item.path)
+        );
+        if !description.is_empty() {
+            let _ = write!(sections, "<p>{description}</p>");
+        }
+        if !module.docs.is_empty() {
+            sections.push_str("<details><summary>Module docs</summary>");
+            docs(sections, &self.page(self.index), &module.docs);
+            sections.push_str("</details>");
+        }
+        sections.push_str(body);
+        sections.push_str("</section>");
+        description
     }
 
     fn item(
@@ -427,18 +535,6 @@ impl View<'_> {
                 (kind, group, value.meta.notes.as_slice(), Some(value.loc))
             }
             None => match &x.entry.kind {
-                Kind::Module(m) => {
-                    let module = &k.modules[*m];
-                    (
-                        "mod",
-                        "Modules",
-                        module.docs.as_slice(),
-                        Some(module.inline.unwrap_or(Loc {
-                            file: module.file,
-                            line: 1,
-                        })),
-                    )
-                }
                 Kind::Macro(m) => {
                     let item = k.modules[*m].items.iter().find(|v| {
                         matches!(&v.kind, ItemKind::Mark(mark) if crate::macros::definition_name(mark) == Some(name))

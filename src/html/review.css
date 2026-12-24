@@ -56,6 +56,17 @@
 .review p {color:var(--com);margin:4px 0 8px;max-width:90ch}
 .review details {margin-bottom:10px}
 .review summary {color:var(--link);cursor:pointer;font-weight:600;font-size:14px}
+.review nav .scope {margin:0}
+.review nav .scope > summary {display:flex;gap:8px;align-items:center;border-radius:4px;padding:5px 10px;color:var(--fg);font:600 14px/1.45 var(--mono)}
+.review nav .scope > summary::before {content:"";width:6px;height:6px;flex:none;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.review nav .scope[open] > summary::before {transform:rotate(45deg)}
+.review nav .scope > summary:hover {background:var(--hover)}
+.review nav .scope > summary:has([aria-current]) {background:var(--active);box-shadow:inset 3px 0 var(--link)}
+.review nav .scope > summary a {padding:0;flex:1;min-width:0;font-weight:600;background:none;box-shadow:none}
+.review nav .scope > summary small {margin-left:auto}
+.review nav .scope > :not(summary) {margin-left:26px}
+.review nav .scope > h3 {margin:9px 10px 2px 36px}
+.review nav .scope[open] {margin-bottom:9px}
 .review .connections {display:flex;flex-wrap:wrap;gap:3px 16px;margin:6px 0;font-size:13px}
 .review .connections b {color:var(--muted);min-width:58px}
 .review .connections a {font:14px var(--mono)}

@@ -160,7 +160,9 @@ The workspace lists **Facades** first, followed by **Other crates**. Each table 
 
 **Exports** counts public paths, including aliases and re-exports. **Uses** and **Used by** count distinct targets with observed production references in this run. On a crate page the numbers in parentheses count distinct items, as in the [Markdown index](#the-folder). A missing reference is inconclusive, especially for method calls, dynamically dispatched calls, and uses outside the run.
 
-Open a crate to browse its public exports. The sidebar and overview list the same paths alphabetically within each kind. A binary without a library interface can still have connections and a full outline.
+Open a crate to browse its public exports. Each overview lists the names exported directly from that crate or module, alphabetically within each kind. A binary without a library interface can still have connections and a full outline.
+
+When a crate has public modules, the sidebar groups its top-level items under **Crate root**. Click a module name to open its overview or use the chevron to expand its contents in place. The count beside a module includes its immediate exports, counting each submodule once. **Public exports** counts paths across the entire crate. Search and links retain the full path and expand the relevant groups automatically.
 
 Drag the sidebar’s right edge to resize it, or focus the divider and use the left and right arrow keys. Double-click the divider to restore the default width. Both views share the width across tabs and remember it on reload when browser storage is available. Hover over a shortened name to read the full path. On narrow screens, open **Exports** and scroll sideways to read long paths.
 

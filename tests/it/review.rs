@@ -92,6 +92,62 @@ fn configured_facades_change_the_groups_and_empty_groups_are_omitted() {
 const SAMPLE: &str = include_str!("review-sample.txt");
 
 #[test]
+fn each_public_module_lists_only_its_direct_exports_by_short_name() {
+    let (_tmp, repo) = garden("crates = [\"sample\"]\n");
+    write_crate(
+        &repo.join("sample"),
+        "sample",
+        "",
+        &[(
+            "src/lib.rs",
+            r"
+            pub struct Entry;
+            pub mod vfs {
+                //! The file system.
+                pub enum Mode { Read }
+                pub struct Path;
+                pub struct Entry;
+                pub mod detail { pub struct Entry; }
+            }
+            mod inner { pub struct Entry; }
+            pub use inner::Entry as Record;
+            pub mod empty {}
+        ",
+        )],
+    );
+    let data = report(&repo);
+    let page = public(&data, "sample");
+    let (nav, main) = page.split_once("</nav>").unwrap();
+    let section = |id: &str| {
+        main.split_once(&format!("<section id=\"{id}\""))
+            .unwrap()
+            .1
+            .split_once("</section>")
+            .unwrap()
+            .0
+    };
+    let root = section("overview");
+    assert!(root.contains("Structs <small>2</small>"));
+    assert!(root.contains("Modules <small>2</small>"));
+    assert!(root.contains("href=\"#api.Record\">Record</a>"));
+    assert!(!root.contains("api.vfs.Entry"));
+    assert!(nav.contains("Crate root <small>2</small>"));
+    assert!(nav.contains("href=\"#api.vfs\">vfs</a><small>4</small>"));
+    assert!(!nav.contains("vfs::") && !nav.contains("inner"));
+    let vfs = section("api.vfs");
+    assert!(vfs.contains("The file system."));
+    assert!(vfs.contains("href=\"#api.vfs.Entry\">Entry</a>"));
+    assert!(vfs.find(">Entry</a>").unwrap() < vfs.find(">Path</a>").unwrap());
+    assert!(vfs.contains("Enums <small>1</small>"));
+    assert!(!vfs.contains("api.vfs.detail.Entry"));
+    let nested = section("api.vfs.detail");
+    assert!(nested.contains("href=\"#api.vfs.detail.Entry\">Entry</a>"));
+    assert!(section("api.vfs.detail.Entry").contains("vfs::detail::Entry"));
+    assert!(!section("api.empty").contains("<table>"));
+    assert!(unpack(data["reviewSearch"].as_str().unwrap()).contains("api.vfs.detail.Entry"));
+}
+
+#[test]
 fn private_data_stops_after_one_level_and_only_public_names_are_searchable() {
     let (_tmp, repo) = garden("crates = [\"sample\"]\n");
     write_crate(

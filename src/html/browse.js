@@ -332,6 +332,10 @@
     var link = view.querySelector('nav a[href="#' + CSS.escape(section.id) + '"]');
     if (link) {
       link.setAttribute('aria-current', 'page');
+      // A deep link, search result or Back can enter a collapsed module.
+      for (var group = link.closest('details'); group; group = group.parentElement.closest('details')) {
+        group.open = true;
+      }
       var nav = link.closest('nav');
       if (link.offsetTop < nav.scrollTop || link.offsetTop + link.offsetHeight > nav.scrollTop + nav.clientHeight) {
         nav.scrollTop = link.offsetTop - nav.clientHeight / 2;

@@ -11,7 +11,8 @@ Use John Ousterhout’s idea of **deep modules** from *A Philosophy of Software 
 - List facades first on the workspace overview. Alphabetize each group. Give every crate the same public interface view.
 - Follow public paths through modules, aliases, and re-exports. Show the name a caller can use and trace it to its definition. A `pub` item inside a private module can be reachable through a re-export. Written visibility alone is insufficient.
 - Show the public contract, including fields, variants, methods, trait requirements, and documentation. Omit private behavior and function bodies. Show which crates depend on which others and the public types they share.
-- Keep one self-contained HTML file. Give each crate an overview and each type its own page. Identify the Rust kind and name, then separate access, derives, and explicit trait implementations. Alphabetize sidebar entries and synopsis tables within each group. Put full signatures, documentation, and source locations below in source order.
+- Keep one self-contained HTML file. Give each crate and public module an overview and each type its own page. Group exports by public module, then kind. Alphabetize short names in each group and keep full paths in links, search and detail headings.
+- Identify the Rust kind and name, then separate access, derives, and explicit trait implementations. Put full signatures, documentation, and source locations below in source order.
 - Show one level of private and restricted fields in separate tables with a 10% gray background. Link public types only. Never expand private types or list their methods.
 - In signatures write `T&` and `T mut&`, omit `&self`, mark `&mut self` with trailing `mut`, and reserve `static` for functions without a receiver.
 - Use the source’s own words. Never invent a summary or fill in missing documentation. Make every declaration traceable to a file and line. Explain counts and notation where readers encounter them.
