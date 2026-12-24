@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use super::Node;
+use super::{LINE_CAP, Node};
 
 impl Node {
     pub(super) fn field(&self, key: &str) -> Option<&str> {
@@ -30,18 +30,14 @@ impl Node {
         self.field(key).expect("required text field in outline")
     }
 
-    pub(super) fn inline(&self) -> String {
+    pub(super) fn plain(&self) -> String {
         match self {
-            Self::Text(value) => code(value),
+            Self::Text(value) => value.clone(),
             Self::Scalar(value) => value.to_string(),
-            Self::List(items) => items
-                .iter()
-                .map(Self::inline)
-                .collect::<Vec<_>>()
-                .join(", "),
+            Self::List(items) => items.iter().map(Self::plain).collect::<Vec<_>>().join(", "),
             Self::Map(_) => self
                 .pairs()
-                .map(|(key, value)| format!("{} {}", label(key), value.inline()))
+                .map(|(key, value)| format!("{} {}", label(key), value.plain()))
                 .collect::<Vec<_>>()
                 .join(", "),
         }
@@ -64,12 +60,25 @@ fn label(key: &str) -> String {
     }
 }
 
-/// A line of supporting details. All strings supplied by the crate are code spans.
+/// A supporting detail inside a literal block.
 pub(super) fn detail(key: &str, value: &Node) -> String {
+    if key == "body" {
+        let mut body = format!(
+            "{}/{}",
+            value.get("statements").expect("body size").plain(),
+            value.get("tokens").expect("token count").plain()
+        );
+        for (k, v) in value.pairs() {
+            if !matches!(k, "statements" | "tokens") {
+                let _ = write!(body, " | {} {}", label(k), v.plain());
+            }
+        }
+        return body;
+    }
     if key == "test_support" {
         return "test support".to_owned();
     }
-    format!("{} {}", label(key), value.inline())
+    format!("{} {}", label(key), value.plain())
 }
 
 fn ticks(text: &str, min: usize) -> String {
@@ -101,14 +110,60 @@ pub(super) fn code(text: &str) -> String {
     format!("{fence}{pad}{text}{pad}{fence}")
 }
 
-pub(super) fn fence(out: &mut String, language: &str, content: &str) {
-    let delimiter = ticks(content, 3);
-    let _ = writeln!(out, "{delimiter}{language}");
-    out.push_str(content);
-    if !content.ends_with('\n') {
-        out.push('\n');
+/// Keep ordinary Rust signatures on one line. Give long evidence lists
+/// hanging indents so a reader can follow them without horizontal scrolling.
+/// Split an indivisible word only if it would overflow a tool's line limit.
+fn literal(out: &mut String, mut line: &str, rust: bool) {
+    let width = 116;
+    if line.len() <= width || (rust && line.chars().count() <= LINE_CAP) {
+        let _ = writeln!(out, "{line}");
+        return;
     }
-    let _ = writeln!(out, "{delimiter}\n");
+    let indent = if rust {
+        match line.trim_start() {
+            doc if doc.starts_with("///") => "     /// ",
+            doc if doc.starts_with("//!") => "     //! ",
+            note if note.starts_with("//") => "     // ",
+            _ => "        ",
+        }
+    } else {
+        "    "
+    };
+    while let Some((end, _)) = line.char_indices().nth(width) {
+        let head = &line[..end];
+        let cut = head
+            .rfind(' ')
+            .filter(|&i| i > 0)
+            .or_else(|| line[end..].find(' ').map(|i| end + i));
+        let stop = line
+            .char_indices()
+            .nth(LINE_CAP - indent.len())
+            .map(|(i, _)| i);
+        let Some(cut) = cut.into_iter().chain(stop).min() else {
+            break;
+        };
+        let _ = writeln!(out, "{}", &line[..cut]);
+        out.push_str(indent);
+        line = line[cut..].strip_prefix(' ').unwrap_or(&line[cut..]);
+    }
+    let _ = writeln!(out, "{line}");
+}
+
+pub(super) fn fence(out: &mut String, language: &str, content: &str) {
+    let mut block = String::new();
+    for line in content.lines() {
+        literal(&mut block, line, language == "rust");
+    }
+    // Only a line of bare delimiter characters can close a fenced block.
+    let width = block
+        .lines()
+        .map(str::trim)
+        .filter(|s| s.bytes().all(|b| b == b'`'))
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let delimiter = "`".repeat((width + 1).max(3));
+    let _ = writeln!(out, "{delimiter}{language}\n{block}{delimiter}\n");
 }
 
 /// Preserve blank lines and indentation in rustdoc without letting the source

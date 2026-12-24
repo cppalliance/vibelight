@@ -36,7 +36,7 @@ struct Place<'m> {
     meta: &'m Meta,
     loc: model::Loc,
     module: ModId,
-    /// The header of the trait impl that holds it.
+    /// The enclosing impl, including inherent impls for grouped Markdown.
     impl_header: Option<&'m str>,
     test_support: bool,
 }
@@ -73,8 +73,10 @@ pub(crate) fn under(path: &[String], name: &str) -> String {
 /// A public type can implement an internal trait, so check both endpoints.
 fn exposed(outline: &Outline<'_>, item: ItemRef) -> bool {
     let AnalysisTarget { run, target } = outline.target;
-    if let ItemRef::TraitImpl(i, _) = item {
-        return exposed_impl(outline, i);
+    if let ItemRef::TraitImpl(i, _) | ItemRef::Inherent(i, _) = item {
+        if !exposed_impl(outline, i) {
+            return false;
+        }
     }
     run.access_of(ItemId { target, item }) == Some(Access::World)
 }
@@ -83,15 +85,15 @@ fn exposed_impl(outline: &Outline<'_>, i: usize) -> bool {
     let AnalysisTarget { run, target } = outline.target;
     let owner = run.attached[target][i].map(|d| ItemId::decl(target, d));
     let imp = &outline.krate().impls[i];
-    let trait_id = imp
-        .trait_
-        .as_ref()
-        .and_then(|base| base.path_ref)
-        .and_then(|r| run.item_of_ref(target, r));
-    let owner = owner.or_else(|| imp.self_ref.and_then(|r| run.item_of_ref(target, r)));
-    [owner, trait_id]
+    // A public generic type can have a specialization for an internal
+    // argument. A reference such as `&Hidden` may have no attached owner.
+    let refs = imp
+        .self_text
+        .refs()
+        .chain(imp.trait_.iter().flat_map(|base| base.text.refs()));
+    owner
         .into_iter()
-        .flatten()
+        .chain(refs.filter_map(|r| run.item_of_ref(target, r)))
         .all(|id| run.access_of(id) == Some(Access::World))
 }
 
@@ -596,7 +598,8 @@ fn impl_members(outline: &mut Outline<'_>, i: usize, module: ModId, owner: &[Str
             meta: &member.meta,
             loc: member.loc,
             module,
-            impl_header: matches!(at, ItemRef::TraitImpl(..)).then_some(item.header.as_str()),
+            impl_header: (outline.include_inherent_headers || matches!(at, ItemRef::TraitImpl(..)))
+                .then_some(item.header.as_str()),
             test_support: ts,
         };
         member_record(outline, &place, member, owner);

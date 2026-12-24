@@ -1,0 +1,164 @@
+//! Render consecutive declarations from the same source file and owner as
+//! a single Rust excerpt. The left margin refers to source, not report lines.
+
+use std::fmt::Write as _;
+
+use super::markdown::supporting;
+use super::prose::{code, comment, detail, fence};
+use super::{Entry, Node};
+
+/// The path of the enclosing type, if any. The catalog groups methods under
+/// their owner even for impls written outside the defining module.
+fn owner<'a>(record: &'a Node, module: &str) -> Option<&'a str> {
+    let path = record.required("path");
+    match record.required("k") {
+        "mod" | "use" => None,
+        "struct" | "enum" | "union" | "trait" | "impl" => Some(path),
+        _ => path
+            .rsplit_once("::")
+            .map(|(prefix, _)| prefix)
+            .filter(|&prefix| prefix != module),
+    }
+}
+
+fn source(r: &Node) -> (&str, &str) {
+    r.field("loc")
+        .or_else(|| r.list("locs").first().and_then(Node::text))
+        .and_then(|loc| loc.rsplit_once(':'))
+        .expect("catalog location with line number")
+}
+
+pub(super) fn declarations(entries: &[Entry], module: &str, api: bool) -> String {
+    let selected: Vec<_> = entries.iter().filter(|e| e.public == api).collect();
+    let group = |entry| {
+        let entry: &Entry = entry;
+        let r = &entry.records[0];
+        (source(r).0, owner(r, module))
+    };
+    let mut out = String::new();
+    for batch in selected.chunk_by(|a, b| group(*a) == group(*b)) {
+        let (file, prefix) = group(batch[0]);
+        if let Some(prefix) = prefix {
+            let _ = write!(out, "**{}** · ", code(prefix));
+        }
+        let _ = writeln!(out, "{}\n", code(file));
+        let width = batch
+            .iter()
+            .map(|e| source(&e.records[0]).1.len())
+            .max()
+            .unwrap_or_default();
+        let mut snippet = String::new();
+        let mut active_impl = None;
+        for entry in batch {
+            let r = &entry.records[0];
+            let header = r.field("impl");
+            if let Some(header) = header.filter(|&h| Some(h) != active_impl) {
+                if !snippet.is_empty() {
+                    snippet.push('\n');
+                }
+                let _ = writeln!(snippet, "{:width$}  {header}", "");
+            }
+            active_impl = if r.field("k") == Some("impl") {
+                r.field("rust")
+            } else {
+                header
+            };
+            let mut rust = String::new();
+            let line = declaration(&mut rust, entry);
+            if !snippet.is_empty() && (!rust.is_empty() || r.field("k") == Some("impl")) {
+                snippet.push('\n');
+            }
+            let indent = if prefix.is_some_and(|p| p != r.required("path")) {
+                "    "
+            } else {
+                ""
+            };
+            for doc in rust.lines() {
+                let _ = writeln!(snippet, "{:width$}  {indent}{doc}", "");
+            }
+            let _ = writeln!(snippet, "{:>width$}  {indent}{line}", source(r).1);
+        }
+        fence(&mut out, "rust", &snippet);
+    }
+    out
+}
+
+/// Keep documentation, constraints and comments directly above the signature.
+fn declaration(out: &mut String, entry: &Entry) -> String {
+    let r = &entry.records[0];
+    let kind = r.required("k");
+    if let Some(doc) = entry.records.get(1) {
+        comment(
+            out,
+            if kind == "mod" { "//!" } else { "///" },
+            doc.required("text"),
+        );
+    }
+    if let Some(text) = r.field("comment") {
+        comment(out, "//", text);
+    }
+    for param in r.list("param_docs") {
+        let _ = writeln!(out, "// Parameter {}", param.required("param"));
+        comment(out, "//", param.required("doc"));
+    }
+    for cfg in r.list("cfgs").iter().filter_map(Node::text) {
+        let _ = writeln!(out, "#[cfg({cfg})]");
+    }
+    for attr in r.list("attrs").iter().filter_map(Node::text) {
+        let _ = writeln!(out, "#[{attr}]");
+    }
+    let names: Vec<_> = r.list("derives").iter().filter_map(Node::text).collect();
+    if !names.is_empty() {
+        let _ = writeln!(out, "#[derive({})]", names.join(", "));
+    }
+    let mut line = match kind {
+        "mod" => format!("// module {}", r.required("path")),
+        "unsupported" => format!(
+            "// unsupported {} in {}",
+            r.required("text"),
+            r.required("path")
+        ),
+        "fn" => r.required("sig").to_owned(),
+        _ => r.required("rust").to_owned(),
+    };
+    if let Some(value) = r.field("value") {
+        let _ = write!(line, " = {value}");
+    }
+    let mut notes = Vec::new();
+    if kind == "field" {
+        if let Some((_, index)) = r.required("path").rsplit_once("::") {
+            if index.parse::<usize>().is_ok() {
+                notes.push(format!("field .{index}"));
+            }
+        }
+    }
+    for (key, value) in r.pairs() {
+        if !supporting(key)
+            && !matches!(
+                key,
+                "k" | "path"
+                    | "rust"
+                    | "sig"
+                    | "loc"
+                    | "locs"
+                    | "text"
+                    | "comment"
+                    | "param_docs"
+                    | "cfgs"
+                    | "attrs"
+                    | "derives"
+                    | "impl"
+                    | "value"
+            )
+        {
+            notes.push(detail(key, value));
+        }
+    }
+    for loc in r.list("locs").iter().skip(1).filter_map(Node::text) {
+        notes.push(format!("also {loc}"));
+    }
+    if !notes.is_empty() {
+        let _ = write!(line, "  // {}", notes.join(" · "));
+    }
+    line
+}

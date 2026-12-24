@@ -383,7 +383,8 @@ pub(crate) fn rust_files(dir: &Path) -> Vec<PathBuf> {
 pub(crate) fn evidence(md: &str) -> &str {
     let (_, body) = md.split_once('\n').expect("the outline has a stamp");
     let prompt = include_str!("../../src/md/review.md").trim();
-    let prefix = format!("<!-- vibelight-outline -->\n\n{prompt}\n\n```jsonl\n");
+    let guide = include_str!("../../src/md/jsonl.md").trim();
+    let prefix = format!("<!-- vibelight-outline -->\n\n{prompt}\n\n{guide}\n\n```jsonl\n");
     body.strip_prefix(&prefix)
         .expect("the embedded review prompt")
         .strip_suffix("```\n")

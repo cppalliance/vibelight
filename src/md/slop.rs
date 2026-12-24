@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod check;
+mod contract;
 mod facts;
 mod items;
 pub(crate) mod lists;
@@ -33,10 +34,16 @@ pub(crate) const SCHEMA: u32 = 2;
 
 /// Kept separate from the record schema so the review can evolve on its own.
 const REVIEW_PROMPT: &str = include_str!("review.md");
+const JSONL_GUIDE: &str = include_str!("jsonl.md");
+
 pub(crate) const MARKER: &str = "<!-- vibelight-outline -->";
 
 fn preamble() -> String {
-    format!("{MARKER}\n\n{}\n\n```jsonl\n", REVIEW_PROMPT.trim())
+    format!(
+        "{MARKER}\n\n{}\n\n{}\n\n```jsonl\n",
+        REVIEW_PROMPT.trim(),
+        JSONL_GUIDE.trim()
+    )
 }
 
 /// A source line, written as one string: `<file>:<line>`, or
@@ -252,6 +259,9 @@ pub(crate) struct Outline<'a> {
     pub(crate) target: AnalysisTarget<'a>,
     pub(crate) facts: Facts<'a>,
     entries: Vec<Entry>,
+    /// Splitting API from internal declarations can separate an inherent
+    /// method from the exact impl header it belongs to.
+    include_inherent_headers: bool,
 }
 
 impl<'a> Outline<'a> {
@@ -347,6 +357,7 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
         target,
         facts: Facts::new(target),
         entries: Vec::new(),
+        include_inherent_headers: input.format == super::Format::Markdown,
     };
     let krate = outline.krate();
     let order = sorted_modules(krate);

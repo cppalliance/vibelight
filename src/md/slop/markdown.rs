@@ -7,8 +7,9 @@ use std::fmt::Write as _;
 use crate::root::TargetKind;
 use crate::stamp;
 
+use super::contract::declarations;
 use super::facts::module_path;
-use super::prose::{code, comment, detail, fence};
+use super::prose::{code, detail, fence};
 use super::{Entry, MARKER, ModId, Node, REVIEW_PROMPT, RenderInput, reach};
 
 pub(super) fn render(
@@ -41,7 +42,7 @@ pub(super) fn render(
     if !matches!(input.target_kind, TargetKind::Lib) {
         out.push_str("Visibility is local to this target. No library exports were computed.\n\n");
     }
-    out.push_str("Declarations use definition paths. Type shapes include private fields. Only `pub` fields of structs and unions are public.\n\n");
+    out.push_str("The left column gives source lines. Headings use definition paths. Shapes include private fields. Body counts are statements/tokens.\n\n");
     out.push_str("| Module | Access | API | Other declarations | Evidence |\n| --- | --- | --- | --- | --- |\n");
 
     // One index row per module. Counting these rows first means ranges need
@@ -58,14 +59,12 @@ pub(super) fn render(
         let mut started = false;
         for group in entries.chunk_by(|a, b| a.module == b.module) {
             let module = group[0].module;
-            let mut block = String::new();
-            for entry in group {
-                if section == 2 {
-                    evidence(&mut block, &entry.records[0]);
-                } else if entry.public == (section == 0) {
-                    declaration(&mut block, entry);
-                }
-            }
+            let path = module_path(krate, module);
+            let block = if section == 2 {
+                evidence(group)
+            } else {
+                declarations(group, &path, section == 0)
+            };
             if block.is_empty() {
                 continue;
             }
@@ -74,7 +73,6 @@ pub(super) fn render(
                 next += 2;
                 started = true;
             }
-            let path = module_path(krate, module);
             let heading = format!("### {}\n\n", code(&path));
             let from = next;
             next += 2 + block.lines().count();
@@ -138,7 +136,7 @@ fn paths(out: &mut String, records: &[Node]) {
 }
 
 /// Separate declaration metadata from facts a caller should not have to know.
-fn supporting(key: &str) -> bool {
+pub(super) fn supporting(key: &str) -> bool {
     matches!(
         key,
         "types"
@@ -160,110 +158,49 @@ fn supporting(key: &str) -> bool {
     )
 }
 
-fn declaration(out: &mut String, entry: &Entry) {
-    let r = &entry.records[0];
-    let kind = r.required("k");
-    let path = r.required("path");
-    let location = r
-        .get("loc")
-        .or_else(|| r.get("locs"))
-        .expect("declaration location");
-    let _ = write!(out, "**{}** · {}", code(path), location.inline());
-    for (key, value) in r.pairs() {
-        if supporting(key)
-            || matches!(
-                key,
-                "k" | "path"
-                    | "rust"
-                    | "sig"
-                    | "loc"
-                    | "locs"
-                    | "text"
-                    | "comment"
-                    | "param_docs"
-                    | "cfgs"
-                    | "attrs"
-                    | "derives"
-            )
-        {
+fn evidence(group: &[Entry]) -> String {
+    let mut text = String::new();
+    for entry in group {
+        let r = &entry.records[0];
+        let facts: Vec<_> = r.pairs().filter(|(key, _)| supporting(key)).collect();
+        if facts.is_empty() {
             continue;
         }
-        let _ = write!(out, " · {}", detail(key, value));
-    }
-    out.push_str("\n\n");
-    let mut rust = String::new();
-    if let Some(doc) = entry.records.get(1) {
-        comment(
-            &mut rust,
-            if kind == "mod" { "//!" } else { "///" },
-            doc.required("text"),
-        );
-    }
-    if let Some(text) = r.field("comment") {
-        comment(&mut rust, "//", text);
-    }
-    for cfg in r.list("cfgs").iter().filter_map(Node::text) {
-        let _ = writeln!(rust, "#[cfg({cfg})]");
-    }
-    for attr in r.list("attrs").iter().filter_map(Node::text) {
-        let _ = writeln!(rust, "#[{attr}]");
-    }
-    let derives = r.list("derives");
-    if !derives.is_empty() {
-        let names = derives
-            .iter()
-            .filter_map(Node::text)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = writeln!(rust, "#[derive({names})]");
-    }
-    if let Some(sig) = r.field("sig").or_else(|| r.field("rust")) {
-        let _ = writeln!(rust, "{sig}");
-    }
-    if kind == "unsupported" {
-        comment(&mut rust, "// Unsupported", r.required("text"));
-    }
-    for param in r.list("param_docs") {
-        let _ = writeln!(rust, "// Parameter {}", param.required("param"));
-        comment(&mut rust, "//", param.required("doc"));
-    }
-    if !rust.is_empty() {
-        fence(out, "rust", &rust);
-    }
-}
-
-fn evidence(out: &mut String, r: &Node) {
-    let mut facts = r.pairs().filter(|(key, _)| supporting(key)).peekable();
-    if facts.peek().is_none() {
-        return;
-    }
-    let _ = write!(out, "- {}", code(r.required("path")));
-    if let Some(header) = r.field("impl") {
-        let _ = write!(out, " ({})", code(header));
-    }
-    if let Some(loc) = r.field("loc") {
-        let _ = write!(out, " · {}", code(loc));
-    }
-    for (key, value) in facts {
-        if matches!(key, "comments" | "dangling") {
-            continue;
+        text.push_str(r.required("path"));
+        let header = if r.field("k") == Some("impl") {
+            r.field("rust")
+        } else {
+            r.field("impl")
+        };
+        if let Some(header) = header {
+            let _ = write!(text, " ({header})");
         }
-        let _ = write!(out, " · {}", detail(key, value));
-    }
-    out.push('\n');
-    for c in r.list("comments") {
-        if let Some(line) = c.get("line") {
-            let _ = writeln!(
-                out,
-                "  - Line {} · {}",
-                line.inline(),
-                code(c.required("text"))
-            );
+        if let Some(loc) = r.field("loc") {
+            let _ = write!(text, "  {loc}");
+        } else if let Some(locs) = r.get("locs") {
+            let _ = write!(text, "  {}", locs.plain());
+        }
+        for (key, value) in facts {
+            if matches!(key, "comments" | "dangling") {
+                continue;
+            }
+            let _ = write!(text, " | {}", detail(key, value));
+        }
+        text.push('\n');
+        for c in r.list("comments") {
+            if let Some(line) = c.get("line") {
+                let _ = writeln!(text, "  line {}  {}", line.plain(), c.required("text"));
+            }
+        }
+        if let Some(text1) = r.field("dangling") {
+            let _ = writeln!(text, "  unattached comment  {text1}");
         }
     }
-    if let Some(text) = r.field("dangling") {
-        let _ = writeln!(out, "  - Unattached comment · {}", code(text));
+    let mut out = String::new();
+    if !text.is_empty() {
+        fence(&mut out, "text", &text);
     }
+    out
 }
 
 fn references(out: &mut String, records: &[Node]) {
@@ -273,53 +210,95 @@ fn references(out: &mut String, records: &[Node]) {
         ("spelling", "Path spellings"),
         ("wire-keys", "Wire keys"),
     ] {
-        let mut first = true;
+        let mut block = String::new();
         for r in records.iter().filter(|r| r.field("k") == Some(kind)) {
-            if first {
-                let _ = writeln!(out, "## {title}\n");
-                first = false;
-            }
-            let _ = write!(out, "- {}", code(r.required("path")));
+            block.push_str(r.required("path"));
             for (key, value) in r.pairs() {
-                if matches!(key, "k" | "path") {
-                    continue;
+                match key {
+                    "k" | "path" => {}
+                    "loc" => {
+                        let _ = write!(block, "  {}", value.plain());
+                    }
+                    "uses" if kind == "deps" => {
+                        let deps = r
+                            .list("uses")
+                            .iter()
+                            .map(|d| {
+                                format!(
+                                    "{} ({})",
+                                    d.required("path"),
+                                    d.get("n").expect("edge count").plain()
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        let _ = write!(block, " uses {}", deps.join(", "));
+                    }
+                    "spellings" => {
+                        for spelling in r.list("spellings") {
+                            let _ = write!(
+                                block,
+                                "\n  {}  {} uses  {}",
+                                spelling.required("text"),
+                                spelling.get("count").expect("spelling count").plain(),
+                                spelling.get("locs").expect("spelling locations").plain()
+                            );
+                        }
+                    }
+                    _ => {
+                        let _ = write!(block, " | {}", detail(key, value));
+                    }
                 }
-                let _ = write!(out, " · {}", detail(key, value));
             }
-            out.push('\n');
+            block.push('\n');
         }
-        if !first {
-            out.push('\n');
+        if !block.is_empty() {
+            let _ = writeln!(out, "## {title}\n");
+            fence(out, "text", &block);
         }
     }
 }
 
 fn leads(out: &mut String, records: &[Node]) {
-    let mut last = None;
-    for r in records.iter().filter(|r| r.field("k") == Some("lead")) {
-        if last.is_none() {
+    let mut first = true;
+    // Some detectors (including module-cycle) use several kinds of evidence.
+    for group in records
+        .chunk_by(|a, b| a.field("id") == b.field("id") && a.field("mode") == b.field("mode"))
+    {
+        let r = &group[0];
+        if r.field("k") != Some("lead") {
+            continue;
+        }
+        if first {
             out.push_str("## Automated leads\n\nVerify each hypothesis against the contract and its callers.\n\n");
+            first = false;
         }
-        let id = r.required("id");
-        if last != Some(id) {
-            if last.is_some() {
-                out.push('\n');
-            }
-            let _ = writeln!(out, "### {}\n", code(id));
-            last = Some(id);
-        }
-        let _ = write!(
+        let _ = writeln!(
             out,
-            "- {} · {}",
-            r.get("subjects").expect("lead subjects").inline(),
+            "### {} · {}\n",
+            code(r.required("id")),
             r.required("mode")
         );
-        for (key, value) in r.pairs() {
-            if matches!(key, "k" | "id" | "subjects" | "mode") {
-                continue;
+        let mut block = String::new();
+        for r in group {
+            let _ = writeln!(
+                block,
+                "{}",
+                r.get("subjects").expect("lead subjects").plain()
+            );
+            let _ = writeln!(block, "  {}", r.required("evidence"));
+            if let Some(locs) = r.get("locs") {
+                let _ = writeln!(block, "  {}", locs.plain());
             }
-            let _ = write!(out, " · {}", detail(key, value));
+            for key in ["module", "count", "limits"] {
+                if let Some(value) = r.get(key) {
+                    let _ = writeln!(block, "  {}", detail(key, value));
+                }
+            }
         }
-        out.push('\n');
+        fence(out, "text", &block);
     }
 }
+
+#[cfg(test)]
+#[path = "markdown-tests.rs"]
+mod tests;

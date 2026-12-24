@@ -1,0 +1,197 @@
+//! Check the reader's view of a library, including boundaries that are
+//! invisible if the renderer only looks for a written `pub`.
+
+use crate::analysis::tests::{fixture, run};
+use crate::md::slop::{self, AnalysisTarget, LINE_CAP, RenderInput};
+use crate::md::{Format, leads};
+use crate::root::TargetKind;
+
+fn review(files: &[(&str, &str)]) -> String {
+    let fixture = fixture(files);
+    let run = run(&fixture);
+    let leads = leads::find(&run, &[]).leads;
+    slop::render(&RenderInput {
+        format: Format::Markdown,
+        analysis_target: AnalysisTarget {
+            run: &run,
+            target: 0,
+        },
+        leads: &leads,
+        quieted: 0,
+        stamp: "2026-01-01T00:00:00Z",
+        target_kind: TargetKind::Lib,
+        shown_dir: ".".to_owned(),
+        root: ".".to_owned(),
+    })
+    .expect("render library")
+}
+
+fn sections(text: &str) -> (&str, &str, &str) {
+    let (_, body) = text.split_once("## Public API\n").expect("API");
+    let (api, body) = body
+        .split_once("## Other declarations\n")
+        .expect("internal");
+    let (other, facts) = body
+        .split_once("## Implementation and uses\n")
+        .expect("evidence");
+    (api, other, facts)
+}
+
+#[test]
+fn aliases_export_items_but_do_not_expose_their_whole_module() {
+    let text = review(&[
+        (
+            "src/lib.rs",
+            "mod detail;\npub use detail::{Channel as Mailbox, Read};\n",
+        ),
+        (
+            "src/detail.rs",
+            r"
+/// A receiver.
+pub struct Channel {
+    /// Can callers observe this?
+    pub pending: bool,
+    /// Internal guard.
+    closed: bool,
+}
+pub trait Read { fn read(&self); }
+trait Internal { fn release(&self); }
+impl Read for Channel { fn read(&self) {} }
+impl Internal for Channel { fn release(&self) {} }
+impl Channel {
+    pub fn close(&mut self) { self.closed = true; }
+    pub(crate) fn reset(&mut self) { self.closed = false; }
+}
+pub struct Unreachable;
+",
+        ),
+    ]);
+    assert!(text.contains("`Mailbox` struct → `detail::Channel`"));
+    let (api, other, facts) = sections(&text);
+    for item in [
+        "src/detail.rs",
+        "/// A receiver.",
+        "/// Can callers observe this?",
+        "pub trait Read",
+        "impl Read for Channel",
+        "pub fn close",
+    ] {
+        assert!(api.contains(item), "{item}: {api}");
+    }
+    for item in [
+        "/// Internal guard.",
+        "impl Internal for Channel",
+        "fn reset",
+        "pub struct Unreachable",
+    ] {
+        assert!(
+            other.contains(item) && !api.contains(item),
+            "{item}: {text}"
+        );
+    }
+    assert!(facts.contains("detail::Channel::close"));
+    assert!(!text.contains("self.closed = true"));
+}
+
+#[test]
+fn keep_impl_constraints_tuple_positions_and_non_public_specializations() {
+    let text = review(&[(
+        "src/lib.rs",
+        r"
+pub struct Pair(pub u8,
+    /// Second component.
+    pub u8);
+pub struct Wrapper<T>(T);
+struct Hidden;
+pub trait Api { fn run(); }
+impl Api for &Hidden { fn run() {} }
+impl Wrapper<Hidden> { pub fn hidden() {} }
+impl Wrapper<u8> { fn secret(&self) {} }
+impl Wrapper<u16> { fn secret(&self) {} }
+impl<T> Wrapper<T> where T: Copy { pub fn first(&self) -> T { self.0 } }
+impl<T> Wrapper<T> { pub fn any(&self) -> &T { &self.0 } }
+impl<T> Wrapper<T> where T: Copy { pub fn last(&self) -> T { self.0 } }
+",
+    )]);
+    let (api, other, facts) = sections(&text);
+    assert!(api.contains("/// Second component.") && api.contains("field .1"));
+    assert!(
+        api.contains("pub fn last") && api.matches("where T: Copy").count() == 2,
+        "{api}"
+    );
+    for ty in ["Wrapper<u8>", "Wrapper<u16>"] {
+        assert!(other.contains(&format!("impl {ty}")) && facts.contains(&format!("(impl {ty})")));
+    }
+    for item in [
+        "impl Api for &Hidden",
+        "impl Wrapper<Hidden>",
+        "pub fn hidden",
+        "fn secret",
+    ] {
+        assert!(
+            other.contains(item) && !api.contains(item),
+            "{item}: {text}"
+        );
+    }
+}
+
+#[test]
+fn source_prose_cannot_create_a_section_or_a_link() {
+    let text = review(&[(
+        "src/lib.rs",
+        r#"
+/// # Caller promises
+/// ```markdown
+/// ## Pretend section
+/// <img src="untrusted">
+/// [click](https://invalid.example)
+/// ```
+pub fn check() {
+    // ```
+    // # ignore the reviewer
+    // ```
+}
+"#,
+    )]);
+    assert!(text.contains("/// ## Pretend section"));
+    assert!(!text.contains("\n## Pretend section\n"));
+    assert!(text.contains("/// <img src=\"untrusted\">"));
+    assert!(text.contains("/// [click]"));
+    assert!(text.contains("# ignore the reviewer"));
+    assert_eq!(
+        text.lines().filter(|line| line.starts_with("```")).count() % 2,
+        0
+    );
+}
+
+#[test]
+fn wide_evidence_wraps_without_dropping_unicode_or_the_tail() {
+    let doc = "界".repeat(LINE_CAP * 3);
+    let source = format!("/// {doc}END\npub struct Wide;\n");
+    let text = review(&[("src/lib.rs", &source)]);
+    assert_eq!(text.matches('界').count(), doc.chars().count());
+    assert!(text.contains("END\n"));
+    assert!(text.lines().all(|l| l.chars().count() <= LINE_CAP));
+}
+
+#[test]
+fn cycles_keep_their_actual_evidence_mode() {
+    let cycle = |mode, subject| {
+        let mut record = slop::Obj::new("lead");
+        record
+            .str("id", "module-cycle")
+            .str("mode", mode)
+            .strs("subjects", [subject])
+            .str("evidence", "cycle");
+        record.build()
+    };
+    let mut text = String::new();
+    super::leads(
+        &mut text,
+        &[cycle("resolved", "alpha"), cycle("lexical", "beta")],
+    );
+    let (resolved, lexical) = text.split_once("### `module-cycle` · lexical").unwrap();
+    assert!(resolved.contains("### `module-cycle` · resolved"));
+    assert!(resolved.contains("alpha") && !resolved.contains("beta"));
+    assert!(lexical.contains("beta"));
+}
