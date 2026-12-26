@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.reexports">reexports</a>
 <ul>
 <li><a href="#mod.reexports.inner">inner</a> <span class="dim">3</span></li>
@@ -25,7 +25,7 @@
 <p><span class="c">Re-exports.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.reexports.inner.helper">assist()</a></li>
 <li><a href="#type.reexports.inner.Other">Extra</a></li>
@@ -36,27 +36,29 @@
 </ul>
 <h2 id="mod.reexports">reexports</h2>
 <p class="anatomy">crate root: 7 re-exports; pub 6, pub(crate) 1</p>
+<p class="export-module">inner</p>
 <pre><code><span class="k">pub:</span>
 <span class="k">using</span> inner::*
 <span class="k">using</span> assist = <a href="#fn.reexports.inner.helper">inner::helper</a>
-<span class="gap"></span> <span class="c">cfg: </span><span class="c">feature = "extra"</span>
+<span class="gap"></span><span class="k">pub(crate):</span>
+<span class="k">using</span> CrateThing = <a href="#type.reexports.inner.Thing">inner::Thing</a>
+<span class="gap"></span><span class="k">pub:</span>
+ <span class="c">cfg: </span><span class="c">feature = "extra"</span>
 <span class="k">using</span> Extra = <a href="#type.reexports.inner.Other">inner::Other</a>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">The thing under its old name.</span></div><span class="k">using</span> OldThing = <a href="#type.reexports.inner.Thing">inner::Thing</a>
 <span class="gap"></span><span class="k">using</span> <a href="#type.reexports.inner.Other">inner::Other</a>
-<span class="k">using</span> <a href="#type.reexports.inner.Thing">inner::Thing</a>
-<span class="gap"></span><span class="k">pub(crate):</span>
-<span class="k">using</span> CrateThing = <a href="#type.reexports.inner.Thing">inner::Thing</a></code></pre>
+<span class="k">using</span> <a href="#type.reexports.inner.Thing">inner::Thing</a></code></pre>
 <h2 id="mod.reexports.inner">inner</h2>
 <div class="doc">
 <p><span class="c">Holds the items.</span></p>
 </div>
 <p class="anatomy">mod: 2 types, 1 function; pub 3</p>
-<h3 id="type.reexports.inner.Other"><span class="dim">inner::</span>Other</h3>
+<h3 id="type.reexports.inner.Other"><em>struct</em> <span class="dim">inner::</span>Other</h3>
 <div class="doc">
 <p><span class="c">Another thing.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Other</code></pre>
-<h3 id="type.reexports.inner.Thing"><span class="dim">inner::</span>Thing</h3>
+<h3 id="type.reexports.inner.Thing"><em>struct</em> <span class="dim">inner::</span>Thing</h3>
 <div class="doc">
 <p><span class="c">A thing.</span></p>
 </div>

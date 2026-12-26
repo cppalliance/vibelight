@@ -11,9 +11,9 @@ use std::fmt::Write as _;
 use std::slice;
 
 use crate::html::comments;
-use crate::html::document::{Document, Inline, Item, Link, Node};
+use crate::html::document::{Connection, Document, Inline, Item, Link, Node};
 use crate::html::layout::{Block, Line, Marker, Span, is_label, is_open};
-use crate::model::{CrossRef, Loc, Reach, TypeRef, ValueRef};
+use crate::model::{CrossRef, DeclKind, Loc, Reach, TypeRef, ValueRef};
 use crate::stamp;
 
 /// Indentation where generated macro and cfg annotations belong to a member.
@@ -23,6 +23,37 @@ const MEMBER_COMMENT_INDENT: usize = 4;
 /// comment's text starts on the member's column. It matches the `padding` in
 /// the box's rule in `render_style`.
 const BOX_PADDING: &str = ".9rem";
+
+/// Rust heading keyword and the corresponding public index group.
+pub(super) fn declaration_labels(kind: DeclKind) -> (&'static str, &'static str) {
+    match kind {
+        DeclKind::Struct => ("struct", "Structs"),
+        DeclKind::Enum => ("enum", "Enums"),
+        DeclKind::Union => ("union", "Unions"),
+        DeclKind::Trait | DeclKind::TraitAlias => ("trait", "Traits"),
+        DeclKind::Alias => ("type", "Type aliases"),
+    }
+}
+
+pub(super) fn connections(out: &mut String, label: &str, rows: &[Connection]) {
+    if rows.is_empty() {
+        return;
+    }
+    let _ = write!(
+        out,
+        "<div class=\"connections\"><h2>{label} <small>Distinct items</small></h2><ul>"
+    );
+    for row in rows {
+        let _ = write!(
+            out,
+            "<li><a href=\"{}\"><span>{}</span><small>{}</small></a></li>",
+            attr(&row.href),
+            escape(&row.name),
+            row.count
+        );
+    }
+    out.push_str("</ul></div>");
+}
 
 /// A page of the run that other pages link into: its file name, the anchor
 /// id of each of its declarations, and the id of each of its functions,
@@ -120,10 +151,14 @@ impl Page<'_> {
             Node::Heading {
                 level,
                 id,
+                kind,
                 crumb,
                 text,
             } => {
                 let _ = write!(out, "<h{level} id=\"{}\">", attr(id));
+                if let Some(kind) = kind {
+                    let _ = write!(out, "<em>{}</em> ", declaration_labels(*kind).0);
+                }
                 if !crumb.is_empty() {
                     let _ = write!(out, "<span class=\"dim\">{}</span>", escape(crumb));
                 }
@@ -132,10 +167,18 @@ impl Page<'_> {
             Node::Note { class, text } => {
                 let _ = writeln!(out, "<p class=\"{class}\">{}</p>", escape(text));
             }
-            Node::Line { class, inlines } => {
-                let _ = write!(out, "<p class=\"{class}\">");
-                self.inlines(out, inlines);
-                out.push_str("</p>\n");
+            Node::Coupling {
+                used_by,
+                uses,
+                instability,
+            } => {
+                out.push_str("<div class=\"coupling\">");
+                for (label, rows) in [("Used by", used_by), ("Uses", uses)] {
+                    let n = rows.len();
+                    let noun = if n == 1 { "module" } else { "modules" };
+                    connections(out, &format!("{label} {n} {noun}"), rows);
+                }
+                let _ = writeln!(out, "<p>Instability {instability}</p></div>");
             }
             Node::Code(block) => self.pre(out, block),
             Node::Source(links) => {

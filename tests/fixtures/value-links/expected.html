@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.value_links">value_links</a>
 <ul>
 <li><a href="#mod.value_links.relay">relay</a></li>
@@ -30,7 +30,7 @@
 <p><span class="c">Links to functions, constants, and statics.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.value_links.tools.backend-2">backend()</a></li>
 <li><a href="#static.value_links.tools.TOTAL">GRAND_TOTAL</a></li>
@@ -47,18 +47,21 @@
 </ul>
 <h2 id="mod.value_links">value_links</h2>
 <p class="anatomy">crate root: 5 re-exports; pub 5</p>
+<p class="export-module">relay</p>
+<pre><code><span class="k">pub:</span>
+<span class="k">using</span> <a href="#fn.value_links.tools.measure">relay::measure</a></code></pre>
+<p class="export-module">tools</p>
 <pre><code><span class="k">pub:</span>
 <span class="k">using</span> <a href="#fn.value_links.tools.backend-2">tools::backend</a>
 <span class="k">using</span> GRAND_TOTAL = <a href="#static.value_links.tools.TOTAL">tools::TOTAL</a>
 <span class="k">using</span> <a href="#const.value_links.tools.LIMIT">tools::LIMIT</a>
-<span class="k">using</span> <a href="#fn.value_links.tools.measure">relay::measure</a>
 <span class="k">using</span> <a href="#type.value_links.tools.Shape">tools::Shape</a></code></pre>
 <h2 id="mod.value_links.relay">relay</h2>
 <div class="doc">
 <p><span class="c">Passes values on.</span></p>
 </div>
 <p class="anatomy">mod: 2 re-exports; pub 2</p>
-<p class="coupling">Uses 1 module: <a href="#mod.value_links.tools">tools</a> (2). Instability 1.00.</p>
+<div class="coupling"><div class="connections"><h2>Uses 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.value_links.tools"><span>tools</span><small>2</small></a></li></ul></div><p>Instability 1.00</p></div>
 <pre><code><span class="k">pub:</span>
 <span class="dim">reaches pub(crate)</span>
 <span class="k">using</span> <a href="#fn.value_links.tools.measure">crate::tools::measure</a>
@@ -69,13 +72,14 @@
 <p><span class="c">Defines the values.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type, 4 functions, 2 values; pub 7</p>
-<p class="coupling">Used by 1 module: <a href="#mod.value_links.relay">relay</a> (2). Instability 0.00.</p>
-<h3 id="type.value_links.tools.Shape"><span class="dim">tools::</span>Shape</h3>
+<div class="coupling"><div class="connections"><h2>Used by 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.value_links.relay"><span>relay</span><small>2</small></a></li></ul></div><p>Instability 0.00</p></div>
+<h3 id="type.value_links.tools.Shape"><em>struct</em> <span class="dim">tools::</span>Shape</h3>
 <div class="doc">
 <p><span class="c">A shape that </span><code><span class="c"><a href="#fn.value_links.tools.measure">measure</a></span></code><span class="c"> sizes, also reached as </span><code><span class="c"><a href="#fn.value_links.tools.measure">crate::relay::measure</a></span></code><span class="c">.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Shape
 {
+<span class="k">pub:</span>
     <span class="src">sides</span>: u8,
 }</code></pre>
 <pre><code><span class="k">pub:</span>

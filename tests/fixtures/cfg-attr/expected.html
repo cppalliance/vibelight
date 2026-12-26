@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.cfg_attr">cfg_attr</a> <span class="dim">2</span></li>
 </ul>
 <hr>
@@ -20,24 +20,25 @@
 <p><span class="c">cfg and cfg_attr.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.cfg_attr.Plain">Plain</a></li>
 <li><a href="#type.cfg_attr.Settings">Settings</a></li>
 </ul>
 <h2 id="mod.cfg_attr">cfg_attr</h2>
 <p class="anatomy">crate root: 2 types; pub 2</p>
-<h3 id="type.cfg_attr.Plain">Plain</h3>
+<h3 id="type.cfg_attr.Plain"><em>struct</em> Plain</h3>
 <div class="doc">
 <p><span class="c">A test-only cfg_attr is ignored.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Plain</code></pre>
-<h3 id="type.cfg_attr.Settings">Settings</h3>
+<h3 id="type.cfg_attr.Settings"><em>struct</em> Settings</h3>
 <div class="doc">
 <p><span class="c">Derives through cfg_attr.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Settings : Clone, Debug
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Only with a feature.</span></div><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="cfg"><span class="c">feature = "extra"</span></span></div>    <span class="src">extra</span>: u32,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="cfg"><span class="c">feature = "fast"</span></span></div><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="cfg"><span class="c">unix</span></span></div>    <span class="src">both</span>: u8,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Also gated, with its own cfg.</span></div><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="cfg"><span class="c">feature = "methods"</span></span></div><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="cfg"><span class="c">windows</span></span></div>    <span class="src" id="fn.cfg_attr.Settings.doubly">doubly</span>()

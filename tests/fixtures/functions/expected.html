@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.functions">functions</a> <span class="dim">10</span></li>
 </ul>
 <hr>
@@ -28,7 +28,7 @@
 <p><span class="c">Functions and signatures.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.functions.all_qualifiers">all_qualifiers()</a></li>
 <li><a href="#fn.functions.apply">apply()</a></li>
@@ -44,19 +44,28 @@
 <p class="anatomy">crate root: 10 functions; pub 9, pub(self) 1</p>
 <pre><code><span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Every qualifier at once.</span></div><span class="k">constexpr</span> <span class="k">unsafe</span> <span class="k">extern "C"</span> <span class="src" id="fn.functions.all_qualifiers">all_qualifiers</span>()
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Uses a higher-ranked bound.</span></div><span class="src" id="fn.functions.apply">apply</span>&lt;F&gt;(f: F) -&gt; usize <span class="k">where</span> F: for&lt;'a&gt; Fn(str&amp; 'a) -&gt; usize
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Exported to C.</span></div><span class="k">extern "C"</span> <span class="src" id="fn.functions.callback">callback</span>(code: i32) -&gt; i32
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Has a where clause on several lines.</span></div><span class="src" id="fn.functions.merge">merge</span>&lt;A, B, C&gt;(a: A, b: B) -&gt;
-    C <span class="k">where</span> A: Into&lt;C&gt;, B: Into&lt;C&gt;, C: std::ops::Add&lt;Output = C&gt;
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">A rustfmt-style signature over several lines.</span></div><span class="src" id="fn.functions.parse">parse</span>(input: str&amp;, execution: str&amp;) -&gt;
-    (std::result::Result&lt;String, String&gt;, Vec&lt;String&gt;)
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Uses a higher-ranked bound.</span></div><span class="src" id="fn.functions.apply">apply</span>&lt;F&gt;(
+    f: F) -&gt; usize <span class="k">where</span> F: for&lt;'a&gt; Fn(str&amp; 'a) -&gt; usize
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Exported to C.</span></div><span class="k">extern "C"</span> <span class="src" id="fn.functions.callback">callback</span>(
+    code: i32) -&gt; i32
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Has a where clause on several lines.</span></div><span class="src" id="fn.functions.merge">merge</span>&lt;A, B, C&gt;(
+    a: A,
+    b: B) -&gt; C <span class="k">where</span> A: Into&lt;C&gt;, B: Into&lt;C&gt;, C: std::ops::Add&lt;Output = C&gt;
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">A rustfmt-style signature over several lines.</span></div><span class="src" id="fn.functions.parse">parse</span>(
+    input: str&amp;,
+    execution: str&amp;) -&gt; (std::result::Result&lt;String, String&gt;, Vec&lt;String&gt;)
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><p><span class="c">Reads raw memory.</span></p>
 <h4>Safety</h4>
 <p><span class="c">The pointer must be valid.</span></p>
-</div><span class="k">unsafe</span> <span class="src" id="fn.functions.peek">peek</span>(ptr: u8*) -&gt; u8
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Takes impl and dyn traits.</span></div><span class="src" id="fn.functions.render">render</span>(out: impl std::io::Write mut&amp;, items: [Box&lt;dyn std::fmt::Display&gt;]&amp;)
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Computes at compile time.</span></div><span class="k">constexpr</span> <span class="src" id="fn.functions.square">square</span>(x: u32) -&gt; u32
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Waits for input.</span></div><span class="k">async</span> <span class="src" id="fn.functions.wait">wait</span>(seconds: u64)
+</div><span class="k">unsafe</span> <span class="src" id="fn.functions.peek">peek</span>(
+    ptr: u8*) -&gt; u8
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Takes impl and dyn traits.</span></div><span class="src" id="fn.functions.render">render</span>(
+    out: impl std::io::Write mut&amp;,
+    items: [Box&lt;dyn std::fmt::Display&gt;]&amp;)
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Computes at compile time.</span></div><span class="k">constexpr</span> <span class="src" id="fn.functions.square">square</span>(
+    x: u32) -&gt; u32
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Waits for input.</span></div><span class="k">async</span> <span class="src" id="fn.functions.wait">wait</span>(
+    seconds: u64)
 <span class="gap"></span><span class="k">pub(self):</span>
 <span class="src" id="fn.functions.private_helper">private_helper</span>()</code></pre>
 </main>

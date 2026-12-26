@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.comments_impls">comments_impls</a> <span class="dim">1</span>
 <ul>
 <li><a href="#mod.comments_impls.parts"><b>parts</b></a> <span class="dim">1</span></li>
@@ -29,7 +29,7 @@
 <p><span class="c">Comments on impls and modules.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.comments_impls.Engine">Engine</a></li>
 <li><a href="#mod.comments_impls.parts">parts</a></li>
@@ -37,7 +37,7 @@
 </ul>
 <h2 id="mod.comments_impls">comments_impls</h2>
 <p class="anatomy">crate root: 1 type; pub 1</p>
-<h3 id="type.comments_impls.Engine">Engine</h3>
+<h3 id="type.comments_impls.Engine"><em>struct</em> Engine</h3>
 <div class="doc">
 <p><span class="c">The type.</span></p>
 </div>
@@ -45,12 +45,13 @@
 <div class="mc" style="margin-left:calc(6ch - .9rem)"><span class="c">Above the Clone impl.</span></div>    : Clone
 <div class="mc" style="margin-left:calc(6ch - .9rem)"><span class="c">Above the Display impl.</span></div>    , Display
 {
-<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Above the inherent impl.</span></div><span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Stays the method's doc comment.</span></div>    <span class="src" id="fn.comments_impls.Engine.start">start</span>()
+<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Above the inherent impl.</span></div><span class="gap"></span><span class="k">pub:</span>
+<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Stays the method's doc comment.</span></div>    <span class="src" id="fn.comments_impls.Engine.start">start</span>()
 }</code></pre>
 <h2 id="mod.comments_impls.parts">parts</h2>
 <pre><code><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">An ordinary comment on a mod line.</span> <span class="c">The outer doc of the module.</span> <span class="c">The inner doc of the module.</span></div></code></pre>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.comments_impls.parts.Part"><span class="dim">parts::</span>Part</h3>
+<h3 id="type.comments_impls.parts.Part"><em>struct</em> <span class="dim">parts::</span>Part</h3>
 <div class="doc">
 <p><span class="c">A part.</span></p>
 </div>

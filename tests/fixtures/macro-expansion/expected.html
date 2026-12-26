@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.macro_expansion">macro_expansion</a> <span class="dim">3</span>
 <ul>
 <li><a href="#mod.macro_expansion.events">events</a> <span class="dim">1</span></li>
@@ -38,7 +38,7 @@
 <li><b class="m">MACRO</b> <code>markers!</code>, in <a href="#mod.macro_expansion">macro_expansion</a></li>
 <li><b class="m">MACRO</b> <code>markers!</code>, in <a href="#mod.macro_expansion">macro_expansion</a></li>
 </ul>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.macro_expansion.Alpha">Alpha</a></li>
 <li><a href="#type.macro_expansion.Beta">Beta</a></li>
@@ -47,21 +47,24 @@
 </ul>
 <h2 id="mod.macro_expansion">macro_expansion</h2>
 <p class="anatomy">crate root: 2 types, 1 function, 1 re-export; pub 4</p>
-<h3 id="type.macro_expansion.Alpha">Alpha</h3>
+<h3 id="type.macro_expansion.Alpha"><em>struct</em> Alpha</h3>
 <div class="doc">
 <p><span class="c">A marker that the macro writes.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Alpha</code></pre>
-<h3 id="type.macro_expansion.Beta">Beta</h3>
+<h3 id="type.macro_expansion.Beta"><em>struct</em> Beta</h3>
 <div class="doc">
 <p><span class="c">A marker that the macro writes.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Beta</code></pre>
+<p class="export-module">events</p>
+<pre><code><span class="k">pub:</span>
+<span class="k">using</span> <a href="#type.macro_expansion.events.Event">events::Event</a></code></pre>
 <pre><code> <span class="c"><b class="m">MACRO</b></span><span class="c"> markers!</span>
 <span class="gap"></span> <span class="c"><b class="m">MACRO</b></span><span class="c"> markers!</span>
 <span class="gap"></span><span class="k">pub:</span>
-<span class="k">using</span> <a href="#type.macro_expansion.events.Event">events::Event</a>
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Reads the run of an event.</span></div><span class="src" id="fn.macro_expansion.run_of">run_of</span>(event: <a href="#type.macro_expansion.events.Event">Event</a>&amp;) -&gt; str&amp;</code></pre>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Reads the run of an event.</span></div><span class="src" id="fn.macro_expansion.run_of">run_of</span>(
+    event: <a href="#type.macro_expansion.events.Event">Event</a>&amp;) -&gt; str&amp;</code></pre>
 <p class="mark" id="macro.1"><b class="m">MACRO</b> markers!</p>
 <p class="mark" id="macro.2"><b class="m">MACRO</b> markers!</p>
 <h2 id="mod.macro_expansion.events">events</h2>
@@ -69,7 +72,7 @@
 <p><span class="c">Events whose variants all carry the same stamp field first.</span></p>
 </div>
 <p class="anatomy">mod: 1 type; pub 1</p>
-<h3 id="type.macro_expansion.events.Event"><span class="dim">events::</span>Event</h3>
+<h3 id="type.macro_expansion.events.Event"><em>enum</em> <span class="dim">events::</span>Event</h3>
 <div class="doc">
 <p><span class="c">One thing that happened during a run.</span></p>
 </div>

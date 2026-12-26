@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.raw_idents">raw_idents</a> <span class="dim">2</span>
 <ul>
 <li><a href="#mod.raw_idents.impl"><b>r#impl</b></a> <span class="dim">1</span></li>
@@ -29,7 +29,7 @@
 <p><span class="c">Raw identifiers.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.raw_idents.fn">r#fn()</a></li>
 <li><a href="#mod.raw_idents.impl">r#impl</a></li>
@@ -38,12 +38,13 @@
 </ul>
 <h2 id="mod.raw_idents">raw_idents</h2>
 <p class="anatomy">crate root: 1 type, 1 function; pub 2</p>
-<h3 id="type.raw_idents.Keywords">Keywords</h3>
+<h3 id="type.raw_idents.Keywords"><em>struct</em> Keywords</h3>
 <div class="doc">
 <p><span class="c">Raw names in a struct.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Keywords
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">A raw field.</span></div>    <span class="src">r#type</span>: u8,
 <span class="gap"></span>    <span class="src">r#match</span>: u8,
 <span class="gap"></span><span class="k">pub(self):</span>
@@ -59,7 +60,7 @@
 <p><span class="c">A module with a raw name.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.raw_idents.impl.Inner"><span class="dim">r#impl::</span>Inner</h3>
+<h3 id="type.raw_idents.impl.Inner"><em>struct</em> <span class="dim">r#impl::</span>Inner</h3>
 <div class="doc">
 <p><span class="c">Lives in a raw module.</span></p>
 </div>

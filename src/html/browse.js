@@ -130,6 +130,7 @@
     '<a class="vl-workspace" href="#">Workspace</a>' +
     '<div class="vl-tabs" role="tablist"></div>' +
     '<button class="vl-mode">Full outline</button>' +
+    '<button class="vl-editor" type="button" title="Configure source links">Editor</button>' +
     '<button class="vl-theme" type="button" value="system" aria-label="Theme">' +
     '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
     'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
@@ -179,13 +180,47 @@
   var results = bar.querySelector('.vl-results');
   var views = document.createElement('div');
   views.className = 'vl-views';
-  var toast = document.createElement('div');
-  toast.className = 'vl-toast';
-  toast.hidden = true;
   document.body.textContent = '';
   document.body.appendChild(bar);
   document.body.appendChild(views);
-  document.body.appendChild(toast);
+  const editor = bar.querySelector('.vl-editor');
+  editor.hidden = location.protocol !== 'file:';
+  const settings = document.createElement('dialog');
+  settings.className = 'editor-settings';
+  settings.innerHTML = '<form method="dialog"><label>Editor URL for local source links' +
+    '<input type="text" spellcheck="false" placeholder="editor://file{path}:{line}"></label>' +
+    '<p>Use {path} for the absolute file path and {line} for the line number. Leave blank for ordinary file links.</p>' +
+    '<button value="cancel" formnovalidate>Cancel</button> <button value="save">Save</button></form>';
+  document.body.append(settings);
+  const pattern = settings.querySelector('input');
+  let editorUrl = '';
+  function validEditor(value) {
+    return /^[a-z][a-z0-9+.-]*:\/\/[^{}\s]*\{path\}\S*\{line\}\S*$/i.test(value)
+      && !/^(javascript|data|vbscript|blob|file|https?|command):/i.test(value);
+  }
+  try {
+    const saved = localStorage.getItem('vibelight.editor');
+    if (saved && validEditor(saved)) editorUrl = saved;
+  } catch (error) { /* Local storage is optional. */ }
+  editor.onclick = function () {
+    pattern.value = editorUrl;
+    pattern.setCustomValidity('');
+    settings.showModal();
+  };
+  pattern.oninput = function () { pattern.setCustomValidity(''); };
+  settings.onsubmit = function (event) {
+    if (event.submitter.value !== 'save') return;
+    const value = pattern.value.trim();
+    if (value && !validEditor(value)) {
+      event.preventDefault();
+      pattern.setCustomValidity('Enter an editor scheme followed by ://, {path} and {line}, in that order.');
+      pattern.reportValidity();
+      return;
+    }
+    editorUrl = value;
+    try { localStorage.setItem('vibelight.editor', value); } catch (error) { /* Session only. */ }
+    sourceLinks(views);
+  };
 
   // One divider follows the active tab. Keep the preferred width when a
   // smaller window temporarily limits how far the sidebar can expand.
@@ -385,14 +420,17 @@
         tab.view.classList.remove('outline');
         tab.view.classList.toggle('review', !outline);
         tab.view.innerHTML = pages[key].content;
-        if (outline) buildFullOutline(tab.view);
+        if (outline) buildFullOutline(tab.view, records[tab.stem].kind);
+        else buildReviewPaths(tab.view);
+        sourceLinks(tab.view);
         tab.shown = key;
       }
       if (tabs[active] !== tab) return;
       drawTabs();
       var el = showPage(tab, outline);
-      var heading = tab.view.querySelector('section:not([hidden]) h1');
-      document.title = (heading ? heading.textContent + ' \u00b7 ' : '') + pages[key].title;
+      var heading = tab.view.querySelector('section:not([hidden]) h1, main > h1');
+      var title = pages[key].title;
+      document.title = heading ? heading.textContent + (heading.textContent.endsWith(' ' + title) ? '' : ' \u00b7 ' + title) : title;
       if (el) el.classList.add(MARK);
       if (scroll !== undefined) {
         window.scrollTo(0, scroll);
@@ -474,45 +512,27 @@
     fill(tab);
   }
 
-  function showToast(text) {
-    toast.textContent = text;
-    toast.hidden = false;
-    clearTimeout(showToast.timer);
-    showToast.timer = setTimeout(function () {
-      toast.hidden = true;
-    }, 2400);
-  }
-
-  // A source link names a file beside the repository, which no browser
-  // inside an editor opens, so a click copies its path and line instead.
-  function copySource(href) {
-    var match = /^((?:\.\.\/)*)(.*?)(?:#L(\d+))?$/.exec(href);
-    var path = match[2] + (match[3] ? ':' + match[3] : '');
-    var done = function () {
-      showToast('Copied ' + path);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(path).then(done, function () {
-        fallbackCopy(path);
-        done();
-      });
-    } else {
-      fallbackCopy(path);
-      done();
+  function sourceLinks(view) {
+    // Only the identifier links to source. Type references retain their report destinations.
+    for (const name of view.querySelectorAll('.signature > strong')) {
+      const owner = name.closest('.detail, section');
+      const loc = owner && owner.querySelector(':scope > .heading > a.location');
+      if (!loc) continue;
+      const link = loc.cloneNode(false);
+      link.className = 'src';
+      name.replaceWith(link);
+      link.append(name);
     }
-  }
-
-  function fallbackCopy(text) {
-    var area = document.createElement('textarea');
-    area.value = text;
-    document.body.appendChild(area);
-    area.select();
-    try {
-      document.execCommand('copy');
-    } catch (error) {
-      // Nothing more to try.
+    if (location.protocol !== 'file:') return;
+    for (const a of view.querySelectorAll('a[href]')) {
+      const href = a.dataset.source || a.getAttribute('href');
+      if (!/\.rs(?:#L\d+)?$/i.test(href) || href.startsWith('#')) continue;
+      const file = new URL(href, location.href);
+      if (file.protocol !== 'file:') continue;
+      a.dataset.source = href;
+      const path = (file.host ? '//' + file.host : '') + file.pathname.replace(/^\/([a-z])%3a/i, '/$1:');
+      a.href = editorUrl ? editorUrl.replace('{path}', () => path).replace('{line}', file.hash.slice(2) || '1') : href;
     }
-    area.remove();
   }
 
   document.addEventListener('click', function (e) {
@@ -550,11 +570,6 @@
         go(to.stem, to.id);
       }
       return;
-    }
-    var href = a.getAttribute('href');
-    if (/\.rs(#L\d+)?$/.test(href) && !/^[a-z]+:/i.test(href)) {
-      e.preventDefault();
-      copySource(href);
     }
   });
 

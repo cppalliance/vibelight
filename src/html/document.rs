@@ -1,6 +1,6 @@
 //! Builds the outline document that the HTML renderer prints: source links,
 //! marks, code blocks, declaration sections, module sections, coupling and
-//! anatomy lines, the Public surface, Other impls, Spellings, and the kill
+//! anatomy lines, the Public API, Other impls, Spellings, and the kill
 //! list.
 
 use std::borrow::Cow;
@@ -11,12 +11,12 @@ use std::mem;
 
 use crate::access::spelled;
 use crate::anatomy::{self, Anatomy};
-use crate::html::layout::items::{docs_block, item_text, module_block};
+use crate::html::layout::items::{docs_block, item_text, module_block, root_exports};
 use crate::html::layout::{self, Block, Line, Repeat, Span};
 use crate::html::order::{Order, block_texts};
 use crate::macros;
 use crate::model::{
-    Crate, CrossRef, DeclId, Holder, ItemKind, Loc, MacroKind, ModId, TypeRef, ValueRef,
+    Crate, CrossRef, DeclId, DeclKind, Holder, ItemKind, Loc, MacroKind, ModId, TypeRef, ValueRef,
     name_order, path_order,
 };
 use crate::module_graph::{ModEdge, used_by};
@@ -92,6 +92,7 @@ pub(crate) enum Node {
     Heading {
         level: u8,
         id: String,
+        kind: Option<DeclKind>,
         crumb: String,
         text: String,
     },
@@ -104,11 +105,10 @@ pub(crate) enum Node {
         class: &'static str,
         text: String,
     },
-    /// A line of inline content in a styled paragraph, such as a module's
-    /// coupling, which links the modules it names.
-    Line {
-        class: &'static str,
-        inlines: Vec<Inline>,
+    Coupling {
+        used_by: Vec<Connection>,
+        uses: Vec<Connection>,
+        instability: String,
     },
     /// A bold label line outside a block, such as `MACRO derive: Clone`.
     Mark {
@@ -241,6 +241,13 @@ pub(crate) fn build(
 )]
 pub(crate) fn instability(fan_in: usize, fan_out: usize) -> String {
     format!("{:.2}", fan_out as f64 / (fan_in + fan_out) as f64)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Connection {
+    pub(crate) href: String,
+    pub(crate) name: String,
+    pub(crate) count: usize,
 }
 
 /// Returns the crumb that leads to a node of module `path`: each segment
@@ -466,18 +473,26 @@ struct KillEntry<'a> {
 
 impl Builder<'_> {
     /// Records `id` as the active heading id and appends a heading node.
-    fn push_heading(&mut self, level: u8, id: String, crumb: String, text: String) {
+    fn push_heading(
+        &mut self,
+        level: u8,
+        id: String,
+        crumb: String,
+        text: String,
+        kind: Option<DeclKind>,
+    ) {
         self.heading_id.clone_from(&id);
         self.nodes.push(Node::Heading {
             level,
             id,
+            kind,
             crumb,
             text,
         });
     }
 
     fn heading(&mut self, level: u8, id: &str, text: &str) {
-        self.push_heading(level, id.to_owned(), String::new(), text.to_owned());
+        self.push_heading(level, id.to_owned(), String::new(), text.to_owned(), None);
     }
 
     fn decl_heading(&self, d: DeclId) -> Cow<'_, str> {
@@ -572,7 +587,7 @@ impl Builder<'_> {
         let decl = &krate.decls[d];
         let crumb = crumb(&krate.modules[decl.module].path);
         let id = self.decl_ids[d].clone();
-        self.push_heading(3, id, crumb, decl.name.clone());
+        self.push_heading(3, id, crumb, decl.name.clone(), Some(decl.kind));
         if self.links.is_some() {
             let mut impls: Vec<(Loc, Vec<String>, Option<String>)> = (decl.impl_locs.iter())
                 .map(|i| (krate.real_loc(i.loc), i.members.clone(), self.via(i.loc)))
@@ -668,7 +683,7 @@ impl Builder<'_> {
             None => (String::new(), krate.title.as_str()),
         };
         let id = self.mod_ids[m].clone();
-        self.push_heading(2, id, crumb, name.to_owned());
+        self.push_heading(2, id, crumb, name.to_owned(), None);
         if self.links.is_some() {
             let link = match module.inline {
                 Some(loc) => self.link(loc, true),
@@ -690,55 +705,49 @@ impl Builder<'_> {
             class: "anatomy",
             text: anatomy_line(krate, m),
         });
-        if let Some(inlines) = self.coupling_line(m) {
-            self.nodes.push(Node::Line {
-                class: "coupling",
-                inlines,
-            });
+        if let Some(coupling) = self.coupling(m) {
+            self.nodes.push(coupling);
         }
         for &d in types {
             self.decl(d);
+        }
+        if m == 0 {
+            for (path, exports) in root_exports(krate) {
+                let heading = if path.is_empty() { "Re-exports" } else { &path };
+                self.nodes.push(Node::Note {
+                    class: "export-module",
+                    text: heading.to_owned(),
+                });
+                self.code(exports);
+            }
         }
         if let Some(block) = module_block(krate, m) {
             self.code(block);
         }
     }
 
-    /// Returns module `m`'s coupling line, or none when it uses no other
-    /// module and no other module uses it: the modules that use its items
-    /// and the modules whose items it uses, in path order, each linked to
-    /// its section with how many items, then its instability, such as
-    /// `Used by 1 module: vm (3). Uses 2 modules: error (4), messages (2).
-    /// Instability 0.67.`
-    fn coupling_line(&self, m: ModId) -> Option<Vec<Inline>> {
+    /// Keep each direction in module path order.
+    fn coupling(&self, m: ModId) -> Option<Node> {
         let (used_by, uses) = (&self.users[m], &self.graph[m]);
         if used_by.is_empty() && uses.is_empty() {
             return None;
         }
-        let mut out = Vec::new();
-        for (label, edges) in [("Used by", used_by), ("Uses", uses)] {
-            if edges.is_empty() {
-                continue;
-            }
-            let n = edges.len();
-            let noun = if n == 1 { "module" } else { "modules" };
-            out.push(Inline::Text(format!("{label} {n} {noun}: ")));
-            let mut others: Vec<(ModId, usize)> = (edges.iter())
-                .map(|(&other, edge)| (other, edge.items))
-                .collect();
-            others.sort_by(|a, b| self.module_order(a.0, b.0));
-            for (i, (other, items)) in others.into_iter().enumerate() {
-                if i > 0 {
-                    out.push(Inline::Text(", ".to_owned()));
-                }
-                out.push(anchor(&self.mod_heading(other), &self.mod_ids[other]));
-                out.push(Inline::Text(format!(" ({items})")));
-            }
-            out.push(Inline::Text(". ".to_owned()));
-        }
-        let instability = instability(used_by.len(), uses.len());
-        out.push(Inline::Text(format!("Instability {instability}.")));
-        Some(out)
+        let [incoming, outgoing] = [used_by, uses].map(|edges| {
+            let mut ids: Vec<_> = edges.keys().copied().collect();
+            ids.sort_by(|&a, &b| self.module_order(a, b));
+            ids.into_iter()
+                .map(|id| Connection {
+                    name: self.mod_heading(id).into_owned(),
+                    href: format!("#{}", self.mod_ids[id]),
+                    count: edges[&id].items,
+                })
+                .collect()
+        });
+        Some(Node::Coupling {
+            used_by: incoming,
+            uses: outgoing,
+            instability: instability(used_by.len(), uses.len()),
+        })
     }
 
     /// Returns module `m`'s entry in the sidebar's tree: its name, the
@@ -795,20 +804,20 @@ impl Builder<'_> {
         entries.into_iter().map(|(_, _, item)| item).collect()
     }
 
-    /// Adds the Public surface section and returns its contents entry, when
+    /// Adds the Public API section and returns its contents entry, when
     /// the surface has entries.
     fn surface(&mut self, surface: &[SurfaceEntry]) -> Option<Item> {
         if surface.is_empty() {
             return None;
         }
-        self.heading(2, "surface", "Public surface");
+        self.heading(2, "surface", "Public API");
         let items = self.surface_items(surface);
         self.nodes.push(Node::List {
             class: "surface",
             items,
         });
         Some(Item {
-            inlines: vec![anchor("Public surface", "surface")],
+            inlines: vec![anchor("Public API", "surface")],
             children: Vec::new(),
         })
     }
@@ -1245,8 +1254,8 @@ mod tests {
         for line in page.lines() {
             if let Some(rest) = line.strip_prefix("<h2 id=\"") {
                 section = rest.split('"').next().unwrap();
-            } else if let Some(text) = line.strip_prefix("<p class=\"coupling\">") {
-                let text = text.strip_suffix("</p>").unwrap();
+            } else if let Some(text) = line.strip_prefix("<div class=\"coupling\">") {
+                let text = text.strip_suffix("</div>").unwrap();
                 out.push((section.to_owned(), text.to_owned()));
             }
         }
@@ -1262,38 +1271,46 @@ mod tests {
             ("b", "a", 2),
             ("b::c", "d", 3),
         ];
-        let to = |path: &str| {
+        let to = |path: &str, count: usize| {
             let id = path.replace("::", ".");
-            format!("<a href=\"#mod.t.{id}\">{path}</a>")
+            format!(
+                "<li><a href=\"#mod.t.{id}\"><span>{path}</span><small>{count}</small></a></li>"
+            )
+        };
+        let grid = |label: &str, items: String| {
+            format!(
+                "<div class=\"connections\"><h2>{label} <small>Distinct items</small></h2><ul>{items}</ul></div>"
+            )
         };
         let lines = [
             (
                 "mod.t.a",
                 format!(
-                    "Used by 1 module: {} (2). Uses 2 modules: {} (5), {} (1). Instability 0.67.",
-                    to("b"),
-                    to("b::c"),
-                    to("d")
+                    "{}{}<p>Instability 0.67</p>",
+                    grid("Used by 1 module", to("b", 2)),
+                    grid("Uses 2 modules", to("b::c", 5) + &to("d", 1))
                 ),
             ),
             (
                 "mod.t.b",
-                format!("Uses 1 module: {} (2). Instability 1.00.", to("a")),
+                format!(
+                    "{}<p>Instability 1.00</p>",
+                    grid("Uses 1 module", to("a", 2))
+                ),
             ),
             (
                 "mod.t.b.c",
                 format!(
-                    "Used by 1 module: {} (5). Uses 1 module: {} (3). Instability 0.50.",
-                    to("a"),
-                    to("d")
+                    "{}{}<p>Instability 0.50</p>",
+                    grid("Used by 1 module", to("a", 5)),
+                    grid("Uses 1 module", to("d", 3))
                 ),
             ),
             (
                 "mod.t.d",
                 format!(
-                    "Used by 2 modules: {} (1), {} (3). Instability 0.00.",
-                    to("a"),
-                    to("b::c")
+                    "{}<p>Instability 0.00</p>",
+                    grid("Used by 2 modules", to("a", 1) + &to("b::c", 3))
                 ),
             ),
         ];
@@ -1317,7 +1334,7 @@ mod tests {
         assert_eq!(
             sidebar,
             "<nav>\n<ul>\n\
-             <li><a href=\"#surface\">Public surface</a></li>\n\
+             <li><a href=\"#surface\">Public API</a></li>\n\
              <li><a href=\"#mod.t\">t</a> <span class=\"dim\">2</span>\n<ul>\n\
              <li><a href=\"#mod.t.b\"><b>b</b></a> <span class=\"dim\">2</span>\n<ul>\n\
              <li><a href=\"#mod.t.b.c\"><b>c</b></a> <span class=\"dim\">2</span></li>\n\
@@ -1353,7 +1370,7 @@ mod tests {
         assert_eq!(
             sidebar,
             "<nav>\n<ul>\n\
-             <li><a href=\"#surface\">Public surface</a></li>\n\
+             <li><a href=\"#surface\">Public API</a></li>\n\
              <li><a href=\"#mod.t\">t</a>\n<ul>\n\
              <li><a href=\"#mod.t.a\"><b>a</b></a></li>\n\
              </ul>\n</li>\n\

@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.order_groups">order_groups</a> <span class="dim">3</span>
 <ul>
 <li><a href="#mod.order_groups.engine"><b>engine</b></a> <span class="dim">2</span>
@@ -61,7 +61,7 @@
 <p><span class="c">Types by module: each module's types follow the order in which they</span> <span class="c">name each other.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.order_groups.App">App</a></li>
 <li><a href="#mod.order_groups.engine">engine</a></li>
@@ -80,25 +80,27 @@
 </ul>
 <h2 id="mod.order_groups">order_groups</h2>
 <p class="anatomy">crate root: 3 types; pub 3</p>
-<h3 id="type.order_groups.App">App</h3>
+<h3 id="type.order_groups.App"><em>struct</em> App</h3>
 <div class="doc">
 <p><span class="c">The only root: it names Core, Db, and Log, in that order.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> App
 {
+<span class="k">pub:</span>
     <span class="src">a_core</span>: <a href="#type.order_groups.engine.Core">engine::Core</a>,
     <span class="src">b_db</span>: <a href="#type.order_groups.store.Db">store::Db</a>,
     <span class="src">c_log</span>: <a href="#type.order_groups.Log">Log</a>,
 }</code></pre>
-<h3 id="type.order_groups.Log">Log</h3>
+<h3 id="type.order_groups.Log"><em>struct</em> Log</h3>
 <div class="doc">
 <p><span class="c">Named only by App, in the crate root.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Log
 {
+<span class="k">pub:</span>
     <span class="src">level</span>: <a href="#type.order_groups.Level">Level</a>,
 }</code></pre>
-<h3 id="type.order_groups.Level">Level</h3>
+<h3 id="type.order_groups.Level"><em>struct</em> Level</h3>
 <div class="doc">
 <p><span class="c">Named only by Log, in the crate root.</span></p>
 </div>
@@ -108,16 +110,17 @@
 <p><span class="c">The engine.</span></p>
 </div>
 <p class="anatomy">pub mod: 2 types; pub 2</p>
-<h3 id="type.order_groups.engine.Core"><span class="dim">engine::</span>Core</h3>
+<h3 id="type.order_groups.engine.Core"><em>struct</em> <span class="dim">engine::</span>Core</h3>
 <div class="doc">
 <p><span class="c">Named only by App; names Plan, then Queue.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Core
 {
+<span class="k">pub:</span>
     <span class="src">a_plan</span>: <a href="#type.order_groups.engine.Plan">Plan</a>,
     <span class="src">b_queue</span>: <a href="#type.order_groups.engine.sched.Queue">sched::Queue</a>,
 }</code></pre>
-<h3 id="type.order_groups.engine.Plan"><span class="dim">engine::</span>Plan</h3>
+<h3 id="type.order_groups.engine.Plan"><em>struct</em> <span class="dim">engine::</span>Plan</h3>
 <div class="doc">
 <p><span class="c">Named only by Core.</span></p>
 </div>
@@ -127,12 +130,13 @@
 <p><span class="c">The scheduler.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.order_groups.engine.sched.Queue"><span class="dim">engine::sched::</span>Queue</h3>
+<h3 id="type.order_groups.engine.sched.Queue"><em>struct</em> <span class="dim">engine::sched::</span>Queue</h3>
 <div class="doc">
 <p><span class="c">Named only by Core; names Slot.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Queue
 {
+<span class="k">pub:</span>
     <span class="src">slot</span>: <a href="#type.order_groups.engine.sched.deep.Slot">deep::Slot</a>,
 }</code></pre>
 <h2 id="mod.order_groups.engine.sched.deep"><span class="dim">engine::sched::</span>deep</h2>
@@ -140,7 +144,7 @@
 <p><span class="c">Three segments deep: its group is named for the first two.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.order_groups.engine.sched.deep.Slot"><span class="dim">engine::sched::deep::</span>Slot</h3>
+<h3 id="type.order_groups.engine.sched.deep.Slot"><em>struct</em> <span class="dim">engine::sched::deep::</span>Slot</h3>
 <div class="doc">
 <p><span class="c">Named only by Queue.</span></p>
 </div>
@@ -150,7 +154,7 @@
 <p><span class="c">The store.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.order_groups.store.Db"><span class="dim">store::</span>Db</h3>
+<h3 id="type.order_groups.store.Db"><em>struct</em> <span class="dim">store::</span>Db</h3>
 <div class="doc">
 <p><span class="c">Named only by App: a lone type in its module.</span></p>
 </div>
@@ -160,7 +164,7 @@
 <p><span class="c">Helpers nothing uses.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.order_groups.util.Spare"><span class="dim">util::</span>Spare</h3>
+<h3 id="type.order_groups.util.Spare"><em>struct</em> <span class="dim">util::</span>Spare</h3>
 <div class="doc">
 <p><span class="c">Names nothing and nothing names it.</span></p>
 </div>

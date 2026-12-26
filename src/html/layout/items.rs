@@ -31,6 +31,9 @@ pub(crate) fn module_block(krate: &Crate, id: ModId) -> Option<Block> {
     let mut unsupported_repeats = Vec::new();
     let mut use_groups: BTreeMap<(Label, usize), Vec<Entry>> = BTreeMap::new();
     for (index, item) in module.items.iter().enumerate() {
+        if id == 0 && matches!(item.kind, ItemKind::Reexport { .. }) {
+            continue; // The root lists these under their source modules.
+        }
         let at = ValueRef {
             module: id,
             item: index,
@@ -108,6 +111,60 @@ pub(crate) fn module_block(krate: &Crate, id: ModId) -> Option<Block> {
         block.lines.extend(dangling);
     }
     (!block.lines.is_empty()).then_some(block)
+}
+
+/// Group by the written import path, even when the module re-exports a
+/// declaration defined elsewhere. Sort by the name exposed to callers.
+pub(crate) fn root_exports(krate: &Crate) -> Vec<(String, Block)> {
+    let mut groups: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    for (index, item) in krate.modules[0].items.iter().enumerate() {
+        let ItemKind::Reexport { text, .. } = &item.kind else {
+            continue;
+        };
+        let spelling = text.visible(&krate.refs);
+        let target = spelling.rsplit(" = ").next().unwrap_or_default();
+        let path = target
+            .strip_prefix("crate::")
+            .or_else(|| target.strip_prefix("self::"))
+            .unwrap_or(target);
+        let parent = path.rsplit_once("::").map_or("", |(parent, _)| parent);
+        let at = ValueRef {
+            module: 0,
+            item: index,
+        };
+        let entry = item_entry(krate, item, &item.name, at, None);
+        groups
+            .entry(parent.to_owned())
+            .or_default()
+            .push((label(&item.meta), entry));
+    }
+    let mut result = Vec::new();
+    for (path, mut entries) in groups {
+        entries.sort_by(|(_, a), (_, b)| {
+            name_order(&a.name, &b.name).then_with(|| {
+                super::lines_bytes(&a.lines, &krate.refs)
+                    .cmp(super::lines_bytes(&b.lines, &krate.refs))
+            })
+        });
+        let mut block = Block::default();
+        let mut iter = entries.into_iter().peekable();
+        while let Some((access, entry)) = iter.next() {
+            let mut run = vec![entry];
+            while let Some((_, next)) = iter.next_if(|(other, _)| *other == access) {
+                run.push(next);
+            }
+            if !block.lines.is_empty() {
+                block.lines.push(Line::default());
+            }
+            block.lines.push(super::label_line(&access.1));
+            let group = packed(run, "using");
+            block.lines.extend(group.lines);
+            block.repeats.extend(group.repeats);
+        }
+        result.push((path, block));
+    }
+    result.sort_by(|a, b| name_order(&a.0, &b.0));
+    result
 }
 
 /// Builds the block of one module-level function, constant, or static, as

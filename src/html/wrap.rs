@@ -47,8 +47,7 @@ fn line(indent: usize, spans: Vec<Span>) -> Line {
     }
 }
 
-/// Lays out a function declaration at `indent` under the long-line rule. A
-/// parameter with a comment forces one parameter per line.
+/// Start each parameter on its own line. Keep empty parentheses together.
 pub(crate) fn function(
     parts: FnParts,
     indent: usize,
@@ -56,39 +55,8 @@ pub(crate) fn function(
     refs: &[TypeRef],
 ) -> Vec<Line> {
     let fits = |l: &Line| width(l.indent, &l.spans, refs) <= MAX_WIDTH;
-    let forced = parts.params.iter().any(|p| !p.notes.is_empty());
     let mut pieces = Pieces::new(parts);
-
-    let (mut current, first_fits) = if pieces.has_ret {
-        let whole = line(
-            indent,
-            concat(&[&pieces.one, &[s(" -> ")], &pieces.ret, &pieces.finish]),
-        );
-        if !forced && fits(&whole) {
-            return finished(vec![whole], trailing);
-        }
-        let split = vec![
-            line(indent, concat(&[&pieces.one, &[s(" ->")]])),
-            line(indent + 4, concat(&[&pieces.ret, &pieces.finish])),
-        ];
-        let first_fits = fits(&split[0]);
-        if !forced && split.iter().all(fits) {
-            return finished(split, trailing);
-        }
-        (split, first_fits)
-    } else {
-        let one = vec![line(indent, concat(&[&pieces.one, &pieces.finish]))];
-        if !forced && fits(&one[0]) {
-            return finished(one, trailing);
-        }
-        (one, false)
-    };
-    if (forced || !first_fits) && !pieces.params.is_empty() {
-        current = one_per_line(&mut pieces, indent, &fits);
-        if current.iter().all(fits) {
-            return finished(current, trailing);
-        }
-    }
+    let mut current = one_per_line(&mut pieces, indent, &fits);
     if let Some(clause) = &pieces.where_clause {
         let mut last = current.pop().unwrap_or_default();
         if fits(&last) {
@@ -131,9 +99,6 @@ pub(crate) fn where_lines(
 struct Pieces {
     head: Vec<Span>,
     params: Vec<ParamParts>,
-    /// The head and parameters on one line, through the closing parenthesis
-    /// and anything after it.
-    one: Vec<Span>,
     /// The closing parenthesis and anything after it.
     tail: Vec<Span>,
     has_ret: bool,
@@ -165,20 +130,10 @@ impl Pieces {
             finish.extend_from_slice(&clause.one);
         }
         finish.extend_from_slice(&end);
-        let mut one = head.clone();
-        one.push(s("("));
-        for (i, param) in params.iter().enumerate() {
-            if i > 0 {
-                one.push(s(", "));
-            }
-            one.extend_from_slice(&param.text);
-        }
-        one.extend_from_slice(&tail);
         let has_ret = ret.is_some();
         Pieces {
             head,
             params,
-            one,
             tail,
             has_ret,
             ret: ret.unwrap_or_default(),
@@ -211,7 +166,7 @@ fn one_per_line(pieces: &mut Pieces, indent: usize, fits: &impl Fn(&Line) -> boo
     let last = lines.pop().unwrap_or_default();
     let joined = if pieces.has_ret {
         line(
-            indent + 4,
+            last.indent,
             concat(&[
                 &last.spans,
                 &pieces.tail,
@@ -222,7 +177,7 @@ fn one_per_line(pieces: &mut Pieces, indent: usize, fits: &impl Fn(&Line) -> boo
         )
     } else {
         line(
-            indent + 4,
+            last.indent,
             concat(&[&last.spans, &pieces.tail, &pieces.finish]),
         )
     };
@@ -230,7 +185,7 @@ fn one_per_line(pieces: &mut Pieces, indent: usize, fits: &impl Fn(&Line) -> boo
         lines.push(joined);
     } else {
         lines.push(line(
-            indent + 4,
+            last.indent,
             concat(&[&last.spans, &pieces.tail, &[s(" ->")]]),
         ));
         lines.push(line(indent + 4, concat(&[&pieces.ret, &pieces.finish])));
@@ -324,19 +279,14 @@ mod tests {
 
     const WRAP_CASES: &[WrapCase] = &[
         (
-            "exactly max width does not break",
+            "empty parentheses stay together",
             0,
-            [
-                "fxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-                "",
-                "",
-                "",
-            ],
-            &["a: u8"],
-            "fxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx(a: u8);",
+            ["f", "", "", ""],
+            &[],
+            "f();",
         ),
         (
-            "one column past max width breaks after arrow",
+            "even one short parameter starts a new line",
             4,
             [
                 "fxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
@@ -345,7 +295,7 @@ mod tests {
                 "",
             ],
             &["a: u8"],
-            "    fxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx(a: u8) ->\n        u32;",
+            "    fxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx(\n        a: u8) -> u32;",
         ),
         (
             "long parameter list puts one parameter per line",
@@ -388,7 +338,7 @@ mod tests {
                 "where T: Clone + Debug + Default + Send + Sync",
             ],
             &["key: &str", "value: T"],
-            "    update<T>(key: &str, value: T) mut ->\n        Result<Option<VeryLongReturnValueType<T>>, Error>\n        where T: Clone + Debug + Default + Send + Sync;",
+            "    update<T>(\n        key: &str,\n        value: T) mut ->\n        Result<Option<VeryLongReturnValueType<T>>, Error>\n        where T: Clone + Debug + Default + Send + Sync;",
         ),
         (
             "unbreakable parameter line stays intact",
@@ -403,7 +353,6 @@ mod tests {
 
     #[test]
     fn function_wrapping_follows_width_and_clause_rules() {
-        assert_eq!(WRAP_CASES[0].4.len(), MAX_WIDTH);
         for &(label, indent, [name, after, ret, clause], params, expected) in WRAP_CASES {
             let lines = function(parts(name, params, after, ret, clause), indent, None, &[]);
             assert_eq!(text(&lines).join("\n"), expected, "{label}");

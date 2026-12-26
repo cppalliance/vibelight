@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.attributes">attributes</a> <span class="dim">3</span></li>
 </ul>
 <hr>
@@ -24,7 +24,7 @@
 <ul class="kill">
 <li><b class="m">MACRO</b> <code>derive: serde::Serialize</code>, in <a href="#macro.1">Record</a></li>
 </ul>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.attributes.helper">helper()</a></li>
 <li><a href="#type.attributes.Level">Level</a></li>
@@ -33,7 +33,7 @@
 </ul>
 <h2 id="mod.attributes">attributes</h2>
 <p class="anatomy">crate root: 2 types, 1 function, 1 re-export; pub 4</p>
-<h3 id="type.attributes.Record">Record</h3>
+<h3 id="type.attributes.Record"><em>struct</em> Record</h3>
 <p class="mark" id="macro.1"><b class="m">MACRO</b> derive: serde::Serialize</p>
 <div class="doc">
 <p><span class="c">A record with a wire format.</span></p>
@@ -41,6 +41,7 @@
 <pre><code><span class="dim">[[serde(rename_all = "camelCase")]]</span>
 <span class="k">pub</span> <span class="k">struct</span> Record
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">The record's name.</span></div>    <span class="src">name</span>: String, <span class="dim">[[serde(rename = "id")]]</span>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Kept out of the docs.</span></div>    <span class="src">cache</span>: u8, <span class="dim">[[doc(hidden)]]</span>
 <span class="gap"></span><span class="k">pub(self):</span>
@@ -50,7 +51,7 @@
         <a href="#type.attributes.Record">Record</a> <span class="dim">[[must_use = "a record does nothing until it is stored"]]</span>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Reads the name.</span></div>    <span class="src" id="fn.attributes.Record.name">name</span>() -&gt; str&amp; <span class="dim">[[must_use]]</span> <span class="dim">[[track_caller]]</span>
 }</code></pre>
-<h3 id="type.attributes.Level">Level</h3>
+<h3 id="type.attributes.Level"><em>enum</em> Level</h3>
 <div class="doc">
 <p><span class="c">A level.</span></p>
 </div>
@@ -62,8 +63,10 @@
     <span class="src">Top</span> = 2,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">The bottom.</span></div>    <span class="src">Low</span> = 0,
 }</code></pre>
+<p class="export-module">Re-exports</p>
 <pre><code><span class="k">pub:</span>
 <span class="dim">[[doc(hidden)]]</span>
-<span class="k">using</span> Row = <a href="#type.attributes.Record">Record</a>
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">A hidden helper.</span></div><span class="src" id="fn.attributes.helper">helper</span>() <span class="dim">[[deprecated]]</span> <span class="dim">[[doc(hidden)]]</span></code></pre>
+<span class="k">using</span> Row = <a href="#type.attributes.Record">Record</a></code></pre>
+<pre><code><span class="k">pub:</span>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">A hidden helper.</span></div><span class="src" id="fn.attributes.helper">helper</span>() <span class="dim">[[deprecated]]</span> <span class="dim">[[doc(hidden)]]</span></code></pre>
 </main>

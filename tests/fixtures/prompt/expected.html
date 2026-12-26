@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.runvil_parser">runvil_parser</a> <span class="dim">5</span>
 <ul>
 <li><a href="#mod.runvil_parser.parse">parse</a></li>
@@ -37,7 +37,7 @@
 <p><span class="c">The parser turns bytes into a </span><code><span class="c"><a href="#type.runvil_parser.prompt.Prompt">Prompt</a></span></code><span class="c"> tree without executing any of it.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.runvil_parser.prompt.Block">Block</a></li>
 <li><a href="#type.runvil_parser.BodyText">BodyText</a></li>
@@ -50,42 +50,45 @@
 </ul>
 <h2 id="mod.runvil_parser">runvil_parser</h2>
 <p class="anatomy">crate root: 5 types, 4 re-exports; pub 8, pub(crate) 1</p>
-<h3 id="type.runvil_parser.Frontmatter">Frontmatter</h3>
+<h3 id="type.runvil_parser.Frontmatter"><em>struct</em> Frontmatter</h3>
 <div class="doc">
 <p><span class="c">The parsed YAML frontmatter.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Frontmatter</code></pre>
-<h3 id="type.runvil_parser.BodyText">BodyText</h3>
+<h3 id="type.runvil_parser.BodyText"><em>struct</em> BodyText</h3>
 <div class="doc">
 <p><span class="c">Shared Markdown text.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> BodyText</code></pre>
-<h3 id="type.runvil_parser.ParseError">ParseError</h3>
+<h3 id="type.runvil_parser.ParseError"><em>struct</em> ParseError</h3>
 <div class="doc">
 <p><span class="c">A parse failure reported to callers.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> ParseError</code></pre>
-<h3 id="type.runvil_parser.Result">Result</h3>
+<h3 id="type.runvil_parser.Result"><em>type</em> Result</h3>
 <div class="doc">
 <p><span class="c">The crate's result type.</span></p>
 </div>
 <pre><code><span class="k">pub(crate)</span> <span class="k">using</span> Result&lt;T&gt; = std::result::Result&lt;T, <a href="#type.runvil_parser.Error">Error</a>&gt;</code></pre>
-<h3 id="type.runvil_parser.Error">Error</h3>
+<h3 id="type.runvil_parser.Error"><em>struct</em> Error</h3>
 <div class="doc">
 <p><span class="c">The crate's internal error.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Error</code></pre>
+<p class="export-module">prompt</p>
 <pre><code><span class="k">pub:</span>
 <span class="k">using</span> <a href="#type.runvil_parser.prompt.Block">prompt::Block</a>
-<span class="k">using</span> runvil_lua::LuaProgram
 <span class="k">using</span> <a href="#type.runvil_parser.prompt.Prompt">prompt::Prompt</a>
 <span class="k">using</span> <a href="#type.runvil_parser.prompt.Section">prompt::Section</a></code></pre>
+<p class="export-module">runvil_lua</p>
+<pre><code><span class="k">pub:</span>
+<span class="k">using</span> runvil_lua::LuaProgram</code></pre>
 <h2 id="mod.runvil_parser.parse">parse</h2>
 <div class="doc">
 <p><span class="c">Parses a prompt's source into a </span><code><span class="c"><a href="#type.runvil_parser.prompt.Prompt">Prompt</a></span></code><span class="c">: frontmatter, H1, and sections.</span></p>
 </div>
 <p class="anatomy">mod</p>
-<p class="coupling">Uses 1 module: <a href="#mod.runvil_parser.prompt">prompt</a> (3). Instability 1.00.</p>
+<div class="coupling"><div class="connections"><h2>Uses 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.runvil_parser.prompt"><span>prompt</span><small>3</small></a></li></ul></div><p>Instability 1.00</p></div>
 <h2 id="mod.runvil_parser.prompt">prompt</h2>
 <div class="doc">
 <p><span class="c">Holds the parsed prompt tree: </span><code><span class="c"><a href="#type.runvil_parser.prompt.Prompt">Prompt</a></span></code><span class="c">, its </span><code><span class="c"><a href="#type.runvil_parser.prompt.Section">Section</a></span></code><span class="c">s, and their </span><code><span class="c"><a href="#type.runvil_parser.prompt.Block">Block</a></span></code><span class="c">s.</span></p>
@@ -93,13 +96,13 @@
 <p><span class="c">Construction happens in the parsing modules; this module holds the value</span> <span class="c">types and the invariant-preserving operations on them.</span></p>
 </div>
 <p class="anatomy">mod: 3 types; pub 3</p>
-<p class="coupling">Used by 1 module: <a href="#mod.runvil_parser.parse">parse</a> (3). Instability 0.00.</p>
-<h3 id="type.runvil_parser.prompt.Prompt"><span class="dim">prompt::</span>Prompt</h3>
+<div class="coupling"><div class="connections"><h2>Used by 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.runvil_parser.parse"><span>parse</span><small>3</small></a></li></ul></div><p>Instability 0.00</p></div>
+<h3 id="type.runvil_parser.prompt.Prompt"><em>struct</em> <span class="dim">prompt::</span>Prompt</h3>
 <div class="doc">
 <p><span class="c">A fully parsed prompt file.</span></p>
 </div>
 <pre><code><span class="dim">[[non_exhaustive]]</span>
-<span class="k">pub</span> <span class="k">class</span> Prompt : Clone, Debug, Eq, PartialEq
+<span class="k">pub</span> <span class="k">struct</span> Prompt : Clone, Debug, Eq, PartialEq
 {
 <span class="k">pub(crate):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">The parsed YAML frontmatter.</span></div>    <span class="src">frontmatter</span>: <a href="#type.runvil_parser.Frontmatter">Frontmatter</a>,
@@ -120,7 +123,9 @@
 <li><code><span class="c">Lua</span></code><span class="c"> when a Lua block in the H1 or in a section fails to compile as</span> <span class="c">Lua.</span></li>
 <li><code><span class="c">Internal</span></code><span class="c"> when the parser fails through no fault of the prompt: one</span> <span class="c">of its own invariants breaks, or the Lua compiler cannot start.</span></li>
 </ul>
-</div>    <span class="k">static</span> <span class="src" id="fn.runvil_parser.prompt.Prompt.parse">parse</span>(input: str&amp;, execution: str&amp;) -&gt;
+</div>    <span class="k">static</span> <span class="src" id="fn.runvil_parser.prompt.Prompt.parse">parse</span>(
+        input: str&amp;,
+        execution: str&amp;) -&gt;
         (std::result::Result&lt;<a href="#type.runvil_parser.prompt.Prompt">Prompt</a>, <a href="#type.runvil_parser.ParseError">ParseError</a>&gt;, Vec&lt;Event&gt;)
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Returns the parsed frontmatter.</span></div>    <span class="src" id="fn.runvil_parser.prompt.Prompt.frontmatter">frontmatter</span>() -&gt; <a href="#type.runvil_parser.Frontmatter">Frontmatter</a>&amp; <span class="dim">[[must_use]]</span>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Returns the prompt's title, the text of its required H1 heading.</span></div>    <span class="src" id="fn.runvil_parser.prompt.Prompt.title">title</span>() -&gt; str&amp; <span class="dim">[[must_use]]</span>
@@ -134,14 +139,16 @@
         shared: Arc&lt;str&gt;&amp;,
         frontmatter_lines: u32,
         emitter: Emitter&amp;) -&gt; <a href="#type.runvil_parser.Result">Result</a>&lt;<a href="#type.runvil_parser.prompt.Prompt">Prompt</a>&gt;
-<span class="gap"></span>    <span class="k">static</span> <span class="src" id="fn.runvil_parser.prompt.Prompt.parse_inner">parse_inner</span>(input: str&amp;, emitter: Emitter&amp;) -&gt; <a href="#type.runvil_parser.Result">Result</a>&lt;<a href="#type.runvil_parser.prompt.Prompt">Prompt</a>&gt;
+<span class="gap"></span>    <span class="k">static</span> <span class="src" id="fn.runvil_parser.prompt.Prompt.parse_inner">parse_inner</span>(
+        input: str&amp;,
+        emitter: Emitter&amp;) -&gt; <a href="#type.runvil_parser.Result">Result</a>&lt;<a href="#type.runvil_parser.prompt.Prompt">Prompt</a>&gt;
 }</code></pre>
-<h3 id="type.runvil_parser.prompt.Section"><span class="dim">prompt::</span>Section</h3>
+<h3 id="type.runvil_parser.prompt.Section"><em>struct</em> <span class="dim">prompt::</span>Section</h3>
 <div class="doc">
 <p><span class="c">One section of a prompt: a heading, ordered blocks, and children.</span></p>
 </div>
 <pre><code><span class="dim">[[non_exhaustive]]</span>
-<span class="k">pub</span> <span class="k">class</span> Section : Clone, Debug, Eq, PartialEq
+<span class="k">pub</span> <span class="k">struct</span> Section : Clone, Debug, Eq, PartialEq
 {
 <span class="k">pub(crate):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">The heading text (the section's address).</span></div>    <span class="src">name</span>: String,
@@ -163,7 +170,7 @@
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Classic leading Lua fence when the first block is Lua.</span></div>    <span class="src" id="fn.runvil_parser.prompt.Section.prologue">prologue</span>() -&gt; Option&lt;LuaProgram&amp;&gt; <span class="dim">[[must_use]]</span>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Text of the last prose block, or </span><code>""</code><span class="c"> when the section has none.</span></div>    <span class="src" id="fn.runvil_parser.prompt.Section.prose">prose</span>() -&gt; str&amp; <span class="dim">[[must_use]]</span>
 }</code></pre>
-<h3 id="type.runvil_parser.prompt.Block"><span class="dim">prompt::</span>Block</h3>
+<h3 id="type.runvil_parser.prompt.Block"><em>enum</em> <span class="dim">prompt::</span>Block</h3>
 <div class="doc">
 <p><span class="c">One executable block inside a section: a compiled Lua fence or prose.</span></p>
 </div>

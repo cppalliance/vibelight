@@ -56,6 +56,10 @@ fn the_html_is_one_file_that_holds_the_app_and_every_page() {
         .map(|record| record["stem"].as_str().unwrap())
         .collect();
     assert_eq!(stems, ["index", "alpha", "beta", "facade"]);
+    assert_eq!(block["pages"][0]["kind"], "workspace");
+    for page in &block["pages"].as_array().unwrap()[1..] {
+        assert_eq!(page["kind"], "crate");
+    }
     for (name, content) in read_pages(&html) {
         assert!(content.contains(">\n<p class=\"stamp\">"), "{name}");
         assert!(content.ends_with("</main>\n"), "{name}");

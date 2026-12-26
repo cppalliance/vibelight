@@ -44,31 +44,32 @@
 </div>
 <p class="note" id="api">The public API of relay: 7 items, from 1 other crate. Each shows what a user of relay can name, and a type's private data, dim. 1 crate here uses relay. 2 of its 7 items are unused.</p>
 <h2 id="api.mod">relay</h2>
-<h3 id="api.LIMIT"><span class="dim">relay::</span>LIMIT</h3>
+<h3 id="api.LIMIT"><em>const</em> <span class="dim">relay::</span>LIMIT</h3>
 <p class="defined">Defined in <a class="cross" href="origin.html#const.origin.gauge.LIMIT">origin::gauge::LIMIT</a>, <span class="src">src/lib.rs:7</span></p>
 <div class="doc">
 <p><span class="c">The highest reading.</span></p>
 </div>
 <pre><code><span class="k">constexpr</span> <span class="src">LIMIT</span>: u32 = 8</code></pre>
-<h3 id="api.measure"><span class="dim">relay::</span>measure</h3>
+<h3 id="api.measure"><em>fn</em> <span class="dim">relay::</span>measure</h3>
 <p class="defined">Defined in <a class="cross" href="origin.html#fn.origin.gauge.measure">origin::gauge::measure</a>, <span class="src">src/lib.rs:13</span></p>
 <div class="doc">
 <p><span class="c">Takes one reading.</span></p>
 </div>
 <pre><code><span class="src">measure</span>() -&gt; u32</code></pre>
-<h3 id="fn.relay.read"><span class="dim">relay::</span>read</h3>
+<h3 id="fn.relay.read"><em>fn</em> <span class="dim">relay::</span>read</h3>
 <p class="defined"><span class="src">src/lib.rs:13</span> &middot; unused</p>
 <div class="doc">
 <p><span class="c">Takes a reading through </span><code><span class="c"><a href="#api.measure">origin::gauge::measure</a></span></code><span class="c">.</span></p>
 </div>
 <pre><code><span class="src">read</span>() -&gt; u32</code></pre>
-<h3 id="api.Reading"><span class="dim">relay::</span>Reading</h3>
+<h3 id="api.Reading"><em>struct</em> <span class="dim">relay::</span>Reading</h3>
 <p class="defined">Defined in <a class="cross" href="origin.html#type.origin.gauge.Reading">origin::gauge::Reading</a>, <span class="src">src/lib.rs:18</span></p>
 <div class="doc">
 <p><span class="c">A reading and how it was taken.</span></p>
 </div>
 <pre><code><span class="k">struct</span> Reading
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">The level read.</span></div>    <span class="src">level</span>: u32,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">The scale it was read on.</span></div>    <span class="src">scale</span>: <a href="#api.Scale">Scale</a>,
 <span class="gap"></span><span class="k">private:</span>
@@ -76,13 +77,13 @@
     <span class="dim"><span class="src">tap</span>: <a href="#api.taps.Tap">Tap</a>,</span>
     <span class="dim"><span class="src">marks</span>: Vec&lt;Mark&gt;,</span>
 }</code></pre>
-<h3 id="api.Scale"><span class="dim">relay::</span>Scale</h3>
+<h3 id="api.Scale"><em>struct</em> <span class="dim">relay::</span>Scale</h3>
 <p class="defined">Defined in <a class="cross" href="origin.html#type.origin.gauge.Scale">origin::gauge::Scale</a>, <span class="src">src/lib.rs:32</span></p>
 <div class="doc">
 <p><span class="c">The scale of a reading.</span></p>
 </div>
 <pre><code><span class="k">struct</span> Scale</code></pre>
-<h3 id="api.TOTAL"><span class="dim">relay::</span>TOTAL</h3>
+<h3 id="api.TOTAL"><em>static</em> <span class="dim">relay::</span>TOTAL</h3>
 <p class="defined">Defined in <a class="cross" href="origin.html#static.origin.gauge.TOTAL">origin::gauge::TOTAL</a>, <span class="src">src/lib.rs:10</span></p>
 <div class="doc">
 <p><span class="c">A running total.</span></p>
@@ -92,10 +93,10 @@
 <div class="doc">
 <p><span class="c">Where readings come from.</span></p>
 </div>
-<h3 id="api.taps.Tap"><span class="dim">relay::taps::</span>Tap</h3>
+<h3 id="api.taps.Tap"><em>struct</em> <span class="dim">relay::taps::</span>Tap</h3>
 <p class="defined">Defined in <a class="cross" href="origin.html#type.origin.gauge.Tap">origin::gauge::Tap</a>, <span class="src">src/lib.rs:35</span> &middot; unused</p>
 <div class="doc">
 <p><span class="c">Where a reading comes from.</span></p>
 </div>
-<pre><code><span class="k">class</span> Tap(<span class="dim">u32</span>)</code></pre>
+<pre><code><span class="k">struct</span> Tap(<span class="dim">u32</span>)</code></pre>
 </main>

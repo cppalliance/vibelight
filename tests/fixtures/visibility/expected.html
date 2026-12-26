@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.visibility">visibility</a> <span class="dim">5</span>
 <ul>
 <li><a href="#mod.visibility.outer"><b>outer</b></a> <span class="dim">7</span></li>
@@ -38,7 +38,7 @@
 <p><span class="c">Visibility sections: public, internal, and private.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.visibility.Hidden">Hidden</a></li>
 <li><a href="#type.visibility.Inner">Inner</a></li>
@@ -49,36 +49,38 @@
 </ul>
 <h2 id="mod.visibility">visibility</h2>
 <p class="anatomy">crate root: 5 types; pub 3, pub(crate) 1, pub(self) 1</p>
-<h3 id="type.visibility.Count">Count</h3>
+<h3 id="type.visibility.Count"><em>type</em> Count</h3>
 <div class="doc">
 <p><span class="c">A type alias seen only here.</span></p>
 </div>
 <pre><code><span class="k">using</span> Count = u32</code></pre>
-<h3 id="type.visibility.Hidden">Hidden</h3>
+<h3 id="type.visibility.Hidden"><em>struct</em> Hidden</h3>
 <div class="doc">
 <p><span class="c">A class with private members only.</span></p>
 </div>
-<pre><code><span class="k">pub</span> <span class="k">class</span> Hidden
+<pre><code><span class="k">pub</span> <span class="k">struct</span> Hidden
 {
+<span class="k">pub(self):</span>
     <span class="src">value</span>: u8,
 }</code></pre>
-<h3 id="type.visibility.Inner">Inner</h3>
+<h3 id="type.visibility.Inner"><em>struct</em> Inner</h3>
 <div class="doc">
 <p><span class="c">A class with internal and private members.</span></p>
 </div>
-<pre><code><span class="k">pub</span> <span class="k">class</span> Inner
+<pre><code><span class="k">pub</span> <span class="k">struct</span> Inner
 {
 <span class="k">pub(crate):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Seen in the crate.</span></div>    <span class="src">id</span>: u32,
 <span class="gap"></span><span class="k">pub(self):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Seen only here.</span></div>    <span class="src">state</span>: u8,
 }</code></pre>
-<h3 id="type.visibility.Mixed">Mixed</h3>
+<h3 id="type.visibility.Mixed"><em>struct</em> Mixed</h3>
 <div class="doc">
 <p><span class="c">A struct with every section.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Mixed
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">A public field.</span></div>    <span class="src">name</span>: String,
 <span class="gap"></span><span class="k">pub(crate):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">An internal field.</span></div>    <span class="src">size</span>: usize,
@@ -86,13 +88,14 @@
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">A private field.</span></div>    <span class="src">secret</span>: u8,
 <span class="gap"></span><span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Makes one.</span></div>    <span class="k">static</span> <span class="src" id="fn.visibility.Mixed.new">new</span>() -&gt; <a href="#type.visibility.Mixed">Mixed</a>
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Takes the name out.</span></div>    <span class="src" id="fn.visibility.Mixed.into_name">into_name</span>(self) -&gt; String
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Takes the name out.</span></div>    <span class="src" id="fn.visibility.Mixed.into_name">into_name</span>(
+        self) -&gt; String
 <span class="gap"></span><span class="k">pub(crate):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Grows it.</span></div>    <span class="src" id="fn.visibility.Mixed.grow">grow</span>() <span class="k">mut</span>
 <span class="gap"></span><span class="k">pub(self):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Checks it.</span></div>    <span class="src" id="fn.visibility.Mixed.check">check</span>() -&gt; bool
 }</code></pre>
-<h3 id="type.visibility.Mode">Mode</h3>
+<h3 id="type.visibility.Mode"><em>enum</em> Mode</h3>
 <div class="doc">
 <p><span class="c">An enum seen only in the crate.</span></p>
 </div>

@@ -112,9 +112,21 @@ fn block_of(krate: &Crate, decl: &Decl, head: Head) -> Block {
             None
         }
     };
-    // The body's parts are sorted before the header is laid out, because
-    // the header's keyword comes from the first member the body shows.
     let surface = head == Head::Surface;
+    let keyword = match decl.kind {
+        DeclKind::Struct => "struct",
+        DeclKind::Enum => "enum",
+        DeclKind::Union => "union",
+        DeclKind::Trait | DeclKind::TraitAlias => "trait",
+        DeclKind::Alias => unreachable!("aliases use alias_line"),
+    };
+    let header = head_spans(decl, head, keyword);
+    block
+        .lines
+        .extend(header_lines(decl, header, (has_body, surface), refs));
+    if !has_body {
+        return block;
+    }
     let parts = BodyParts {
         members: &decl.members,
         variants,
@@ -127,23 +139,7 @@ fn block_of(krate: &Crate, decl: &Decl, head: Head) -> Block {
         shown: decl.meta.access.as_ref().and_then(Stamp::note),
         surface,
     };
-    let sorted = Sorted::of(krate, &parts);
-    let keyword = keyword(decl, sorted.first_label());
-    let header = head_spans(decl, head, keyword);
-    block
-        .lines
-        .extend(header_lines(decl, header, (has_body, surface), refs));
-    if !has_body {
-        return block;
-    }
-    // A class starts at what its page calls private.
-    let in_force = match keyword {
-        "struct" => Some("pub"),
-        "class" if surface => Some(PRIVATE),
-        "class" => Some("pub(self)"),
-        _ => None,
-    };
-    let body = sorted.join(Labels::Changes(in_force), &decl.dangling);
+    let body = body(krate, &parts);
     block.lines.push(brace("{"));
     let parts = [inherent, body.lines];
     block
@@ -200,25 +196,6 @@ fn alias_line(decl: &Decl, target: &Text, head: Head) -> Line {
         spans,
         trailing: decl.meta.trailing.clone(),
     }
-}
-
-/// Returns the keyword of a declaration's header: Rust's own for a trait,
-/// an enum, and a union, and for a struct the C++ keyword that fits the
-/// first member shown, `struct` when that is `pub` and `class` when it is
-/// not. The first member shown is a tuple struct's first field, or else
-/// what the body's first section holds, labeled `first`; a struct that
-/// shows no member is a `struct`. The keyword sets the visibility in force
-/// at the opening brace, as in C++, so a body's first label prints only
-/// when it says something else.
-fn keyword(decl: &Decl, first: Option<&str>) -> &'static str {
-    let public = match (&decl.shape, decl.kind) {
-        (Shape::Trait { .. }, _) => return "trait",
-        (_, DeclKind::Enum) => return "enum",
-        (_, DeclKind::Union) => return "union",
-        (Shape::Tuple(fields), _) if !fields.is_empty() => fields[0].meta.vis == "pub",
-        _ => first.is_none_or(|label| label == "pub"),
-    };
-    if public { "struct" } else { "class" }
 }
 
 /// Returns the start of a header: the visibility `head` asks for, any
@@ -437,12 +414,9 @@ pub(super) struct BodyParts<'b> {
     pub(super) surface: bool,
 }
 
-/// Builds the lines between the braces of a block that has no keyword of
-/// its own to put a visibility in force, such as an impl with no declared
-/// type: what `Sorted` holds, each section opened by its label, then the
-/// comments with nothing after them.
+/// Groups fields and members by their own access, independently of the type.
 pub(super) fn body(krate: &Crate, parts: &BodyParts<'_>) -> Block {
-    Sorted::of(krate, parts).join(Labels::Changes(None), parts.dangling)
+    Sorted::of(krate, parts).join(parts.dangling)
 }
 
 /// What goes between a type's braces, sorted and not yet joined: first what
@@ -510,20 +484,15 @@ impl Sorted {
         }
     }
 
-    /// Returns the label of the first section: the data's first, or else
-    /// the other members' first. It is the visibility of the first member
-    /// the body shows.
-    fn first_label(&self) -> Option<&str> {
-        let (_, spelling) = self.data.keys().chain(self.members.keys()).next()?;
-        Some(spelling)
-    }
-
-    /// Joins the parts into the body's lines, the sections opened by their
-    /// labels as `labels` says, then the comments with nothing after them,
-    /// `dangling`.
-    fn join(self, labels: Labels<'_>, dangling: &[Note]) -> Block {
+    /// Label each change of visibility, then append dangling comments.
+    fn join(self, dangling: &[Note]) -> Block {
         let mut block = Block::default();
-        join_sections(self.first, [self.data, self.members], labels, &mut block);
+        join_sections(
+            self.first,
+            [self.data, self.members],
+            Labels::Changes,
+            &mut block,
+        );
         let dangling = note_lines(dangling, 4, Marker::DOC);
         if !dangling.is_empty() {
             if !block.lines.is_empty() {
@@ -941,22 +910,22 @@ mod tests {
             "pub struct Run;\n// Starting.\nimpl Run { pub fn start(&self) {} }\n\
              // Stopping.\nimpl Run { pub fn halt(&self) {} }\n",
             "Run",
-            "pub struct Run\n{\n    // Stopping.\n\n    // Starting.\n\n    halt()\n\n    start()\n}",
+            "pub struct Run\n{\n    // Stopping.\n\n    // Starting.\n\npub:\n    halt()\n\n    start()\n}",
         ),
         (
-            "struct with first pub member drops initial pub label",
+            "struct with first pub member shows initial pub label",
             false,
             "pub struct Point { hidden: u8, pub x: i32 }\n\
              impl Point { fn check(&self) {} pub fn new() -> Self { todo!() } }\n",
             "Point",
-            "pub struct Point\n{\n    x: i32,\n\npub(self):\n    hidden: u8,\n\npub:\n    static new() -> Self\n\npub(self):\n    check()\n}",
+            "pub struct Point\n{\npub:\n    x: i32,\n\npub(self):\n    hidden: u8,\n\npub:\n    static new() -> Self\n\npub(self):\n    check()\n}",
         ),
         (
-            "all-public struct prints no visibility labels",
+            "all-public struct shares one visibility label",
             false,
             "pub struct Plain { pub x: i32 }\nimpl Plain { pub fn get(&self) -> i32 { self.x } }\n",
             "Plain",
-            "pub struct Plain\n{\n    x: i32,\n\n    get() -> i32\n}",
+            "pub struct Plain\n{\npub:\n    x: i32,\n\n    get() -> i32\n}",
         ),
         (
             "unit struct stays struct",
@@ -966,39 +935,39 @@ mod tests {
             "pub struct Unit",
         ),
         (
-            "struct with private first member becomes class",
+            "struct with private first member stays struct",
             false,
             "pub struct Counter { count: u32 }\nimpl Counter { pub fn count(&self) -> u32 { self.count } }\n",
             "Counter",
-            "pub class Counter\n{\n    count: u32,\n\npub:\n    count() -> u32\n}",
+            "pub struct Counter\n{\npub(self):\n    count: u32,\n\npub:\n    count() -> u32\n}",
         ),
         (
-            "struct starting with pub(crate) member becomes class keeping label",
+            "struct starting with pub(crate) member keeps its access label",
             false,
             "pub struct Gauge;\nimpl Gauge { pub(crate) fn level(&self) -> u8 { 0 } fn private_level(&self) -> u8 { 0 } }\n",
             "Gauge",
-            "pub class Gauge\n{\npub(crate):\n    level() -> u8\n\npub(self):\n    private_level() -> u8\n}",
+            "pub struct Gauge\n{\npub(crate):\n    level() -> u8\n\npub(self):\n    private_level() -> u8\n}",
         ),
         (
-            "tuple struct with private first field becomes class",
+            "tuple struct with private first field stays struct",
             false,
             "pub struct Id(i64);\nimpl Id { pub fn get(self) -> i64 { self.0 } }\n",
             "Id",
-            "pub class Id(i64)\n{\npub:\n    get(self) -> i64\n}",
+            "pub struct Id(i64)\n{\npub:\n    get(\n        self) -> i64\n}",
         ),
         (
             "tuple struct with pub first field stays struct",
             false,
             "pub struct Pair(pub u8, u16);\nimpl Pair { pub fn first(&self) -> u8 { self.0 } }\n",
             "Pair",
-            "pub struct Pair(pub u8, u16)\n{\n    first() -> u8\n}",
+            "pub struct Pair(pub u8, u16)\n{\npub:\n    first() -> u8\n}",
         ),
         (
-            "tuple struct with pub(crate) first field becomes class",
+            "tuple struct with pub(crate) first field stays struct",
             true,
             "pub struct Scoped(pub(crate) u8, pub u16);\n",
             "Scoped",
-            "pub class Scoped(pub(crate) u8, pub u16)",
+            "pub struct Scoped(pub(crate) u8, pub u16)",
         ),
         (
             "enum keeps keyword and prints pub label for methods",

@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.comments_kinds">comments_kinds</a> <span class="dim">6</span></li>
 </ul>
 <hr>
@@ -25,7 +25,7 @@
 <p><span class="c">Crate docs print as </span><code>//!</code><span class="c"> lines.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.comments_kinds.after_block">after_block()</a></li>
 <li><a href="#type.comments_kinds.BlockComment">BlockComment</a></li>
@@ -36,16 +36,16 @@
 </ul>
 <h2 id="mod.comments_kinds">comments_kinds</h2>
 <p class="anatomy">crate root: 5 types, 1 function; pub 6</p>
-<h3 id="type.comments_kinds.BlockComment">BlockComment</h3>
+<h3 id="type.comments_kinds.BlockComment"><em>struct</em> BlockComment</h3>
 <pre><code><span class="c">/* A block comment</span>
 <span class="c">kept as written. */</span>
 <span class="k">pub</span> <span class="k">struct</span> BlockComment</code></pre>
-<h3 id="type.comments_kinds.DocFirst">DocFirst</h3>
+<h3 id="type.comments_kinds.DocFirst"><em>struct</em> DocFirst</h3>
 <div class="doc">
 <p><span class="c">A doc comment first.</span></p>
 </div>
 <pre><code><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Then an ordinary comment.</span></div><span class="k">pub</span> <span class="k">struct</span> DocFirst</code></pre>
-<h3 id="type.comments_kinds.Fenced">Fenced</h3>
+<h3 id="type.comments_kinds.Fenced"><em>struct</em> Fenced</h3>
 <div class="doc">
 <p><span class="c">Docs with their own code fence:</span></p>
 <pre><code>let x = [1, 2];
@@ -53,12 +53,12 @@
 <p><span class="c">And a </span><span class="c">````</span><span class="c"> four-backtick run inside.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Fenced</code></pre>
-<h3 id="type.comments_kinds.Linked">Linked</h3>
+<h3 id="type.comments_kinds.Linked"><em>struct</em> Linked</h3>
 <div class="doc">
 <p><span class="c">Links: </span><code><span class="c"><a href="#type.comments_kinds.DocFirst">DocFirst</a></span></code><span class="c">, </span><span class="c"><a href="#type.comments_kinds.PlainFirst">the plain one</a></span><span class="c">, and </span><code>inline code</code><span class="c">.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Linked</code></pre>
-<h3 id="type.comments_kinds.PlainFirst">PlainFirst</h3>
+<h3 id="type.comments_kinds.PlainFirst"><em>struct</em> PlainFirst</h3>
 <pre><code><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">An ordinary comment first.</span> <span class="c">Then a doc comment.</span></div><span class="k">pub</span> <span class="k">struct</span> PlainFirst</code></pre>
 <pre><code><span class="k">pub:</span>
 <span class="c">/*</span>

@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.aliases">aliases</a> <span class="dim">3</span></li>
 </ul>
 <hr>
@@ -21,7 +21,7 @@
 <p><span class="c">Type aliases.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.aliases.Callback">Callback</a></li>
 <li><a href="#type.aliases.Error">Error</a></li>
@@ -29,22 +29,23 @@
 </ul>
 <h2 id="mod.aliases">aliases</h2>
 <p class="anatomy">crate root: 3 types; pub 3</p>
-<h3 id="type.aliases.Callback">Callback</h3>
+<h3 id="type.aliases.Callback"><em>type</em> Callback</h3>
 <div class="doc">
 <p><span class="c">A callback with a bound.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">using</span> Callback&lt;'a, T&gt; = Box&lt;dyn Fn(T) -&gt; <a href="#type.aliases.Result">Result</a>&lt;()&gt; + 'a&gt;</code></pre>
-<h3 id="type.aliases.Result">Result</h3>
+<h3 id="type.aliases.Result"><em>type</em> Result</h3>
 <div class="doc">
 <p><span class="c">The crate's result type.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">using</span> Result&lt;T&gt; = std::result::Result&lt;T, <a href="#type.aliases.Error">Error</a>&gt;</code></pre>
-<h3 id="type.aliases.Error">Error</h3>
+<h3 id="type.aliases.Error"><em>struct</em> Error</h3>
 <div class="doc">
 <p><span class="c">The crate's error.</span></p>
 </div>
-<pre><code><span class="k">pub</span> <span class="k">class</span> Error : Debug
+<pre><code><span class="k">pub</span> <span class="k">struct</span> Error : Debug
 {
+<span class="k">pub(self):</span>
     <span class="src">message</span>: String,
 }</code></pre>
 </main>

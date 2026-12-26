@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.cfg_test">cfg_test</a> <span class="dim">4</span></li>
 </ul>
 <hr>
@@ -22,7 +22,7 @@
 <p><span class="c">Test-only items are skipped.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.cfg_test.Kept">Kept</a></li>
 <li><a href="#type.cfg_test.Mode">Mode</a></li>
@@ -31,16 +31,17 @@
 </ul>
 <h2 id="mod.cfg_test">cfg_test</h2>
 <p class="anatomy">crate root: 3 types, 1 function; pub 4</p>
-<h3 id="type.cfg_test.Kept">Kept</h3>
+<h3 id="type.cfg_test.Kept"><em>struct</em> Kept</h3>
 <div class="doc">
 <p><span class="c">Kept.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Kept
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">A kept field.</span></div>    <span class="src">value</span>: u32,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">A kept method.</span></div>    <span class="src" id="fn.cfg_test.Kept.get">get</span>() -&gt; u32
 }</code></pre>
-<h3 id="type.cfg_test.Mode">Mode</h3>
+<h3 id="type.cfg_test.Mode"><em>enum</em> Mode</h3>
 <div class="doc">
 <p><span class="c">A kept enum.</span></p>
 </div>
@@ -49,7 +50,7 @@
     <span class="src">On</span>,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="cfg"><span class="c">any(test, feature = "debug")</span></span></div>    <span class="src">Debug</span>,
 }</code></pre>
-<h3 id="type.cfg_test.Probe">Probe</h3>
+<h3 id="type.cfg_test.Probe"><em>trait</em> Probe</h3>
 <div class="doc">
 <p><span class="c">A test-only trait item stays out.</span></p>
 </div>

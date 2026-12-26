@@ -259,7 +259,7 @@ fn each_public_module_lists_only_its_direct_exports_by_short_name() {
     assert!(root.contains("Modules <small>2</small>"));
     assert!(root.contains("href=\"#api.Record\">Record</a>"));
     assert!(!root.contains("api.vfs.Entry"));
-    assert!(nav.contains("Crate root <small>2</small>"));
+    assert!(nav.contains(r##"<a href="#overview">Crate</a><small>2</small>"##));
     assert!(nav.contains("href=\"#api.vfs\">vfs</a><small>4</small>"));
     assert!(!nav.contains("vfs::") && !nav.contains("inner"));
     let vfs = section("api.vfs");

@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.spellings">spellings</a> <span class="dim">4</span>
 <ul>
 <li><a href="#mod.spellings.bare"><b>bare</b></a> <span class="dim">1</span></li>
@@ -51,7 +51,7 @@
 <li><b class="m">MACRO</b> <code>derive: serde::Serialize</code>, in <a href="#macro.1">Timer</a></li>
 <li><b class="m">MACRO</b> <code>derive: Serialize</code>, in <a href="#macro.2">Clock</a></li>
 </ul>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#mod.spellings.bare">bare</a></li>
 <li><a href="#type.spellings.bare.Label">bare::Label</a></li>
@@ -69,42 +69,47 @@
 </ul>
 <h2 id="mod.spellings">spellings</h2>
 <p class="anatomy">crate root: 4 types; pub 4</p>
-<h3 id="type.spellings.Timer">Timer</h3>
+<h3 id="type.spellings.Timer"><em>struct</em> Timer</h3>
 <p class="mark" id="macro.1"><b class="m">MACRO</b> derive: serde::Serialize</p>
 <div class="doc">
 <p><span class="c">A timer that names its laps.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Timer : Display
 {
+<span class="k">pub:</span>
     <span class="src">laps</span>: Map&lt;u32, String&gt;,
     <span class="src">names</span>: std::collections::BTreeMap&lt;u32, String&gt;,
     <span class="src">period</span>: ::std::time::Duration,
-<span class="gap"></span>    <span class="src" id="fn.spellings.Timer.next">next</span>(clock: <a href="#type.spellings.Clock">crate::Clock</a>&amp;) -&gt; std::option::Option&lt;<a href="#type.spellings.Clock">Clock</a>&gt;
-<span class="gap"></span>    <span class="src" id="fn.spellings.Timer.wait">wait</span>(extra: std::time::Duration) -&gt; Vec&lt;String&gt;
+<span class="gap"></span>    <span class="src" id="fn.spellings.Timer.next">next</span>(
+        clock: <a href="#type.spellings.Clock">crate::Clock</a>&amp;) -&gt; std::option::Option&lt;<a href="#type.spellings.Clock">Clock</a>&gt;
+<span class="gap"></span>    <span class="src" id="fn.spellings.Timer.wait">wait</span>(
+        extra: std::time::Duration) -&gt; Vec&lt;String&gt;
 }</code></pre>
-<h3 id="type.spellings.Clock">Clock</h3>
+<h3 id="type.spellings.Clock"><em>struct</em> Clock</h3>
 <p class="mark" id="macro.2"><b class="m">MACRO</b> derive: Serialize</p>
 <div class="doc">
 <p><span class="c">A clock with an optional alarm.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Clock : Display
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">When the alarm rings; see </span><code><span class="c">core::option::Option</span></code><span class="c">.</span></div>    <span class="src">alarm</span>: Option&lt;u8&gt;,
 <span class="gap"></span>    <span class="src">label</span>: String,
     <span class="src">snooze</span>: Option&lt;u8&gt;,
     <span class="src">step</span>: core::time::Duration,
 }</code></pre>
-<h3 id="type.spellings.Duration">Duration</h3>
+<h3 id="type.spellings.Duration"><em>struct</em> Duration</h3>
 <div class="doc">
 <p><span class="c">The crate's own Duration, so the standard one has no bare spelling to</span> <span class="c">prefer.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Duration</code></pre>
-<h3 id="type.spellings.Wrapper">Wrapper</h3>
+<h3 id="type.spellings.Wrapper"><em>struct</em> Wrapper</h3>
 <div class="doc">
 <p><span class="c">A wrapper whose impl names std::string::String only in its self type,</span> <span class="c">which does not count.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Wrapper&lt;T&gt;
 {
+<span class="k">pub:</span>
     <span class="src">inner</span>: T,
 <span class="gap"></span>    <span class="src" id="fn.spellings.Wrapper.is_empty">is_empty</span>() -&gt; bool
 <span class="gap"></span>    <span class="src" id="fn.spellings.Wrapper.len">len</span>() -&gt; usize
@@ -114,7 +119,7 @@
 <p><span class="c">The standard Display written bare after a use.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.spellings.bare.Label"><span class="dim">bare::</span>Label</h3>
+<h3 id="type.spellings.bare.Label"><em>struct</em> <span class="dim">bare::</span>Label</h3>
 <div class="doc">
 <p><span class="c">A label that shows itself through the standard Display.</span></p>
 </div>
@@ -124,17 +129,17 @@
 <p><span class="c">Debug by derive and by hand. A derive name is never counted.</span></p>
 </div>
 <p class="anatomy">pub mod: 3 types; pub 3</p>
-<h3 id="type.spellings.debug.Dial"><span class="dim">debug::</span>Dial</h3>
+<h3 id="type.spellings.debug.Dial"><em>struct</em> <span class="dim">debug::</span>Dial</h3>
 <div class="doc">
 <p><span class="c">A dial that writes Debug through the fmt module.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Dial : Debug</code></pre>
-<h3 id="type.spellings.debug.Gauge"><span class="dim">debug::</span>Gauge</h3>
+<h3 id="type.spellings.debug.Gauge"><em>struct</em> <span class="dim">debug::</span>Gauge</h3>
 <div class="doc">
 <p><span class="c">A gauge that derives Debug, which adds no spelling.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Gauge : Debug</code></pre>
-<h3 id="type.spellings.debug.Knob"><span class="dim">debug::</span>Knob</h3>
+<h3 id="type.spellings.debug.Knob"><em>struct</em> <span class="dim">debug::</span>Knob</h3>
 <div class="doc">
 <p><span class="c">A knob that writes Debug with its full path.</span></p>
 </div>
@@ -144,13 +149,13 @@
 <p><span class="c">Another crate's Display, which never merges with the standard one.</span></p>
 </div>
 <p class="anatomy">pub mod: 2 types; pub 2</p>
-<h3 id="type.spellings.other.Badge"><span class="dim">other::</span>Badge</h3>
+<h3 id="type.spellings.other.Badge"><em>struct</em> <span class="dim">other::</span>Badge</h3>
 <div class="doc">
 <p><span class="c">A badge that shows itself through the other crate's Display.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Badge
     : other_crate::Display</code></pre>
-<h3 id="type.spellings.other.Pin"><span class="dim">other::</span>Pin</h3>
+<h3 id="type.spellings.other.Pin"><em>struct</em> <span class="dim">other::</span>Pin</h3>
 <div class="doc">
 <p><span class="c">A pin that names the other crate's Display by its full path.</span></p>
 </div>

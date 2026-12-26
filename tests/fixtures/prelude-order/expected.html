@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.prelude_order">prelude_order</a>
 <ul>
 <li><a href="#mod.prelude_order.alpha"><b>alpha</b></a> <span class="dim">2</span></li>
@@ -52,7 +52,7 @@
 <p><span class="c">Prelude order: a bare name is the prelude's unless the module declares</span> <span class="c">it, imports it, or a glob brings it in.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#mod.prelude_order.alpha">alpha</a></li>
 <li><a href="#type.prelude_order.alpha.AlphaError">alpha::AlphaError</a></li>
@@ -74,12 +74,12 @@
 <p><span class="c">The first module with a private Result alias.</span></p>
 </div>
 <p class="anatomy">pub mod: 2 types; pub 1, pub(self) 1</p>
-<h3 id="type.prelude_order.alpha.Result"><span class="dim">alpha::</span>Result</h3>
+<h3 id="type.prelude_order.alpha.Result"><em>type</em> <span class="dim">alpha::</span>Result</h3>
 <div class="doc">
 <p><span class="c">The results of alpha.</span></p>
 </div>
 <pre><code><span class="k">using</span> Result&lt;T&gt; = std::result::Result&lt;T, <a href="#type.prelude_order.alpha.AlphaError">AlphaError</a>&gt;</code></pre>
-<h3 id="type.prelude_order.alpha.AlphaError"><span class="dim">alpha::</span>AlphaError</h3>
+<h3 id="type.prelude_order.alpha.AlphaError"><em>struct</em> <span class="dim">alpha::</span>AlphaError</h3>
 <div class="doc">
 <p><span class="c">Alpha's error.</span></p>
 </div>
@@ -89,12 +89,12 @@
 <p><span class="c">The second module with a private Result alias.</span></p>
 </div>
 <p class="anatomy">pub mod: 2 types; pub 1, pub(self) 1</p>
-<h3 id="type.prelude_order.beta.Result"><span class="dim">beta::</span>Result</h3>
+<h3 id="type.prelude_order.beta.Result"><em>type</em> <span class="dim">beta::</span>Result</h3>
 <div class="doc">
 <p><span class="c">The results of beta.</span></p>
 </div>
 <pre><code><span class="k">using</span> Result&lt;T&gt; = std::result::Result&lt;T, <a href="#type.prelude_order.beta.BetaError">BetaError</a>&gt;</code></pre>
-<h3 id="type.prelude_order.beta.BetaError"><span class="dim">beta::</span>BetaError</h3>
+<h3 id="type.prelude_order.beta.BetaError"><em>struct</em> <span class="dim">beta::</span>BetaError</h3>
 <div class="doc">
 <p><span class="c">Beta's error.</span></p>
 </div>
@@ -104,21 +104,22 @@
 <p><span class="c">A module that declares its own Result and uses it.</span></p>
 </div>
 <p class="anatomy">pub mod: 3 types; pub 3</p>
-<p class="coupling">Used by 1 module: <a href="#mod.prelude_order.starred">starred</a> (2). Instability 0.00.</p>
-<h3 id="type.prelude_order.own.Owned"><span class="dim">own::</span>Owned</h3>
+<div class="coupling"><div class="connections"><h2>Used by 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.prelude_order.starred"><span>starred</span><small>2</small></a></li></ul></div><p>Instability 0.00</p></div>
+<h3 id="type.prelude_order.own.Owned"><em>struct</em> <span class="dim">own::</span>Owned</h3>
 <div class="doc">
 <p><span class="c">A value in this module's Result.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Owned
 {
+<span class="k">pub:</span>
     <span class="src">value</span>: <a href="#type.prelude_order.own.Result">Result</a>&lt;u8&gt;,
 }</code></pre>
-<h3 id="type.prelude_order.own.Result"><span class="dim">own::</span>Result</h3>
+<h3 id="type.prelude_order.own.Result"><em>type</em> <span class="dim">own::</span>Result</h3>
 <div class="doc">
 <p><span class="c">The results of this module.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">using</span> Result&lt;T&gt; = std::result::Result&lt;T, <a href="#type.prelude_order.own.OwnError">OwnError</a>&gt;</code></pre>
-<h3 id="type.prelude_order.own.OwnError"><span class="dim">own::</span>OwnError</h3>
+<h3 id="type.prelude_order.own.OwnError"><em>struct</em> <span class="dim">own::</span>OwnError</h3>
 <div class="doc">
 <p><span class="c">The error of this module.</span></p>
 </div>
@@ -128,12 +129,13 @@
 <p><span class="c">A module that names the prelude Result and imports nothing.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.prelude_order.plain.Report"><span class="dim">plain::</span>Report</h3>
+<h3 id="type.prelude_order.plain.Report"><em>struct</em> <span class="dim">plain::</span>Report</h3>
 <div class="doc">
 <p><span class="c">A report whose outcome is the standard Result.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Report
 {
+<span class="k">pub:</span>
     <span class="src">outcome</span>: Result&lt;u8, String&gt;,
 }</code></pre>
 <h2 id="mod.prelude_order.starred">starred</h2>
@@ -141,13 +143,14 @@
 <p><span class="c">A module whose glob import brings in the Result of own.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<p class="coupling">Uses 1 module: <a href="#mod.prelude_order.own">own</a> (2). Instability 1.00.</p>
-<h3 id="type.prelude_order.starred.Starred"><span class="dim">starred::</span>Starred</h3>
+<div class="coupling"><div class="connections"><h2>Uses 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.prelude_order.own"><span>own</span><small>2</small></a></li></ul></div><p>Instability 1.00</p></div>
+<h3 id="type.prelude_order.starred.Starred"><em>struct</em> <span class="dim">starred::</span>Starred</h3>
 <div class="doc">
 <p><span class="c">A value in the Result that the glob brings in.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Starred
 {
+<span class="k">pub:</span>
     <span class="src">value</span>: <a href="#type.prelude_order.own.Result">Result</a>&lt;u16&gt;,
 }</code></pre>
 <h2 id="spellings">Spellings</h2>

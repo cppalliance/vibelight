@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use super::document::Connection;
 use super::facade_page::Owner;
 use super::layout::{self, Line, Span, decl, items};
-use super::render_html::{Anchors, ApiIds, Page, attr, escape};
+use super::render_html::{Anchors, ApiIds, Page, attr, connections, escape};
 use super::root_page::{self, Overview};
 use crate::access::ImplAccess;
 use crate::model::{
@@ -20,6 +21,7 @@ use crate::surface::{Entry, Kind};
 #[derive(Default)]
 pub(crate) struct Report {
     pub(crate) pages: Vec<String>,
+    pub(crate) kinds: Vec<&'static str>,
     pub(crate) search: String,
 }
 
@@ -123,6 +125,9 @@ pub(crate) fn render(
     let stems: Vec<_> = overview.rows.iter().map(|row| &row.stem).collect();
     Report {
         pages,
+        kinds: std::iter::once("workspace")
+            .chain(kinds.iter().copied().map(target_label))
+            .collect(),
         search: serde_json::json!({"pages":stems,"ids":search}).to_string(),
     }
 }
@@ -130,7 +135,7 @@ pub(crate) fn render(
 fn target_label(kind: TargetKind) -> &'static str {
     match kind {
         TargetKind::Lib => "crate",
-        TargetKind::Bin => "binary",
+        TargetKind::Bin => "bin",
         TargetKind::SingleFile => "file",
     }
 }
@@ -295,18 +300,15 @@ impl View<'_> {
             intro.push_str("</details>");
         }
         for (label, edges) in [("Uses", &entry.uses), ("Used by", &entry.used_by)] {
-            if !edges.is_empty() {
-                let _ = write!(intro, "<div class=\"connections\"><b>{label}</b>");
-                for (other, count) in edges {
-                    let _ = write!(
-                        intro,
-                        "<a href=\"{}.html\">{} <small title=\"distinct items\">({count} items)</small></a>",
-                        attr(other),
-                        escape(other)
-                    );
-                }
-                intro.push_str("</div>");
-            }
+            let rows: Vec<_> = edges
+                .iter()
+                .map(|(other, count)| Connection {
+                    href: format!("{other}.html"),
+                    name: other.to_string(),
+                    count: *count,
+                })
+                .collect();
+            connections(&mut intro, label, &rows);
         }
         let mut children = Children::new();
         for item in list {
@@ -321,7 +323,8 @@ impl View<'_> {
                 "<p>No public exports. Open Full outline to inspect the source declarations.</p>",
             );
         } else {
-            intro.push_str(&self.scope(&[], &mut children, &mut nav, &mut sections));
+            let (body, _) = self.scope(&[], &mut children, &mut nav, &mut sections);
+            intro.push_str(&body);
         }
         format!("{nav}</nav><main>{intro}</section>{sections}</main>")
     }
@@ -334,10 +337,10 @@ impl View<'_> {
         children: &mut Children<'_>,
         nav: &mut String,
         sections: &mut String,
-    ) -> String {
+    ) -> (String, usize) {
         // Different cfgs may declare the same module path. Emit each child id once.
         let Some(exports) = children.remove(path) else {
-            return String::new();
+            return (String::new(), 0);
         };
         let mut groups = Tables::new();
         let mut modules = Vec::new();
@@ -358,12 +361,13 @@ impl View<'_> {
             });
         }
         let mut intro = String::new();
-        let root_group = path.is_empty() && !modules.is_empty() && exports.len() > modules.len();
+        let mut symbols = exports.len() - modules.len();
+        let root_group = path.is_empty() && !modules.is_empty() && symbols > 0;
         if root_group {
             let _ = write!(
                 nav,
-                "<details class=\"scope\"><summary>Crate root <small>{}</small></summary>",
-                exports.len() - modules.len()
+                "<details class=\"scope\"><summary><a href=\"#overview\">Crate</a><small>{}</small></summary>",
+                symbols
             );
         }
         for label in [
@@ -392,18 +396,17 @@ impl View<'_> {
             for (item, m) in modules {
                 let name = &item.entry.path[path.len()];
                 let key = item.entry.path.as_slice();
-                let count = children.get(key).map_or(0, Vec::len);
                 let link = format!("<a href=\"#{}\">{}</a>", attr(&item.id), escape(name));
-                let mut body = String::new();
-                if count == 0 {
+                let mut nested = String::new();
+                let (body, count) = self.scope(key, children, &mut nested, sections);
+                symbols += count;
+                if nested.is_empty() {
                     nav.push_str(&link);
                 } else {
                     let _ = write!(
                         nav,
-                        "<details class=\"scope\"><summary>{link}<small>{count}</small></summary>"
+                        "<details class=\"scope\"><summary>{link}<small>{count}</small></summary>{nested}</details>"
                     );
-                    body = self.scope(key, children, nav, sections);
-                    nav.push_str("</details>");
                 }
                 let description = self.module_page(sections, item, m, &body);
                 rows.push(Row {
@@ -414,7 +417,7 @@ impl View<'_> {
             }
             table(&mut intro, "Modules", &rows, None);
         }
-        intro
+        (intro, symbols)
     }
 
     fn module_page(
@@ -477,13 +480,7 @@ impl View<'_> {
                 declaration = Some((d, ty));
                 meta = Some(&ty.meta);
                 definition = Some(k.decl_path(d).join("::"));
-                let (kind, group) = match ty.kind {
-                    DeclKind::Struct => ("struct", "Structs"),
-                    DeclKind::Enum => ("enum", "Enums"),
-                    DeclKind::Union => ("union", "Unions"),
-                    DeclKind::Trait | DeclKind::TraitAlias => ("trait", "Traits"),
-                    DeclKind::Alias => ("type", "Type aliases"),
-                };
+                let (kind, group) = super::render_html::declaration_labels(ty.kind);
                 (kind, group, ty.meta.notes.as_slice(), Some(ty.loc))
             }
             Some(Reach::Value(at)) => {
@@ -672,8 +669,9 @@ fn function(page: &Page<'_>, sig: &Sig, name: &str, associated: bool) -> String 
     );
     for (i, param) in sig.params.iter().enumerate() {
         if i > 0 {
-            out.push_str(", ");
+            out.push(',');
         }
+        out.push_str("\n    ");
         out.push_str(&text(page, &param.text));
     }
     out.push(')');
@@ -883,7 +881,7 @@ fn members(
     let _ = write!(
         out,
         "<div class=\"heading detail-title\"><h2>{} details</h2><a href=\"#{}\">&uarr; Synopsis</a></div>",
-        escape(&x.path),
+        escape(x.entry.path.last().map_or("", String::as_str)),
         attr(&x.id)
     );
     docs(out, page, &ty.meta.notes);

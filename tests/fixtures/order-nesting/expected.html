@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.order_nesting">order_nesting</a> <span class="dim">17</span></li>
 </ul>
 <hr>
@@ -35,7 +35,7 @@
 <p><span class="c">Dependency order: each part follows its owner.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.order_nesting.Able">Able</a></li>
 <li><a href="#type.order_nesting.Base">Base</a></li>
@@ -57,120 +57,130 @@
 </ul>
 <h2 id="mod.order_nesting">order_nesting</h2>
 <p class="anatomy">crate root: 17 types; pub 17</p>
-<h3 id="type.order_nesting.Run">Run</h3>
+<h3 id="type.order_nesting.Run"><em>struct</em> Run</h3>
 <div class="doc">
 <p><span class="c">The main entry: it reaches the most declarations.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Run
 {
+<span class="k">pub:</span>
     <span class="src">config</span>: <a href="#type.order_nesting.Config">Config</a>,
     <span class="src">steps</span>: Vec&lt;<a href="#type.order_nesting.Step">Step</a>&gt;,
 }</code></pre>
-<h3 id="type.order_nesting.Step">Step</h3>
+<h3 id="type.order_nesting.Step"><em>struct</em> Step</h3>
 <div class="doc">
 <p><span class="c">Named by Run; first names Trace, then Log, then Config.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Step
 {
+<span class="k">pub:</span>
     <span class="src">a_trace</span>: <a href="#type.order_nesting.Trace">Trace</a>,
     <span class="src">b_log</span>: <a href="#type.order_nesting.Log">Log</a>,
     <span class="src">config</span>: <a href="#type.order_nesting.Config">Config</a>,
 }</code></pre>
-<h3 id="type.order_nesting.Trace">Trace</h3>
+<h3 id="type.order_nesting.Trace"><em>struct</em> Trace</h3>
 <div class="doc">
 <p><span class="c">Named only by Step, before Log.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Trace</code></pre>
-<h3 id="type.order_nesting.Log">Log</h3>
+<h3 id="type.order_nesting.Log"><em>struct</em> Log</h3>
 <div class="doc">
 <p><span class="c">Named only by Step.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Log</code></pre>
-<h3 id="type.order_nesting.Config">Config</h3>
+<h3 id="type.order_nesting.Config"><em>struct</em> Config</h3>
 <div class="doc">
 <p><span class="c">Named by Run and by Step, so it follows Step's last part, not Run.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Config
 {
+<span class="k">pub:</span>
     <span class="src">limit</span>: u32,
 }</code></pre>
-<h3 id="type.order_nesting.Fork">Fork</h3>
+<h3 id="type.order_nesting.Fork"><em>struct</em> Fork</h3>
 <div class="doc">
 <p><span class="c">A diamond root: it reaches three declarations through two branches.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Fork
 {
+<span class="k">pub:</span>
     <span class="src">a_left</span>: <a href="#type.order_nesting.Left">Left</a>,
     <span class="src">b_right</span>: <a href="#type.order_nesting.Right">Right</a>,
 }</code></pre>
-<h3 id="type.order_nesting.Left">Left</h3>
+<h3 id="type.order_nesting.Left"><em>struct</em> Left</h3>
 <div class="doc">
 <p><span class="c">Named only by Fork.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Left
 {
+<span class="k">pub:</span>
     <span class="src">base</span>: <a href="#type.order_nesting.Base">Base</a>,
 }</code></pre>
-<h3 id="type.order_nesting.Right">Right</h3>
+<h3 id="type.order_nesting.Right"><em>struct</em> Right</h3>
 <div class="doc">
 <p><span class="c">Named only by Fork, after Left.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Right
 {
+<span class="k">pub:</span>
     <span class="src">base</span>: <a href="#type.order_nesting.Base">Base</a>,
 }</code></pre>
-<h3 id="type.order_nesting.Base">Base</h3>
+<h3 id="type.order_nesting.Base"><em>struct</em> Base</h3>
 <div class="doc">
 <p><span class="c">Named by Left and by Right, so it follows Right, the last of them.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Base</code></pre>
-<h3 id="type.order_nesting.Host">Host</h3>
+<h3 id="type.order_nesting.Host"><em>struct</em> Host</h3>
 <div class="doc">
 <p><span class="c">A root whose public method prints before its private field, so its</span> <span class="c">block names Job first, yet its field type, Store, still comes first.</span></p>
 </div>
-<pre><code><span class="k">pub</span> <span class="k">class</span> Host
+<pre><code><span class="k">pub</span> <span class="k">struct</span> Host
 {
+<span class="k">pub(self):</span>
     <span class="src">store</span>: <a href="#type.order_nesting.Store">Store</a>,
 <span class="gap"></span><span class="k">pub:</span>
-<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Runs a job.</span></div>    <span class="src" id="fn.order_nesting.Host.run">run</span>(job: <a href="#type.order_nesting.Job">Job</a>)
+<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Runs a job.</span></div>    <span class="src" id="fn.order_nesting.Host.run">run</span>(
+        job: <a href="#type.order_nesting.Job">Job</a>)
 }</code></pre>
-<h3 id="type.order_nesting.Store">Store</h3>
+<h3 id="type.order_nesting.Store"><em>struct</em> Store</h3>
 <div class="doc">
 <p><span class="c">Named only by Host's field.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Store</code></pre>
-<h3 id="type.order_nesting.Job">Job</h3>
+<h3 id="type.order_nesting.Job"><em>struct</em> Job</h3>
 <div class="doc">
 <p><span class="c">Named only by Host's method.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Job</code></pre>
-<h3 id="type.order_nesting.Able">Able</h3>
+<h3 id="type.order_nesting.Able"><em>struct</em> Able</h3>
 <div class="doc">
 <p><span class="c">A root that ties Report on reach and comes first by path.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Able
 {
+<span class="k">pub:</span>
     <span class="src">leaf</span>: <a href="#type.order_nesting.Leaf">Leaf</a>,
 }</code></pre>
-<h3 id="type.order_nesting.Leaf">Leaf</h3>
+<h3 id="type.order_nesting.Leaf"><em>struct</em> Leaf</h3>
 <div class="doc">
 <p><span class="c">Named only by Able.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Leaf</code></pre>
-<h3 id="type.order_nesting.Report">Report</h3>
+<h3 id="type.order_nesting.Report"><em>struct</em> Report</h3>
 <div class="doc">
 <p><span class="c">A root that ties Able on reach.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Report
 {
+<span class="k">pub:</span>
     <span class="src">summary</span>: <a href="#type.order_nesting.Summary">Summary</a>,
 }</code></pre>
-<h3 id="type.order_nesting.Summary">Summary</h3>
+<h3 id="type.order_nesting.Summary"><em>struct</em> Summary</h3>
 <div class="doc">
 <p><span class="c">Named only by Report.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Summary</code></pre>
-<h3 id="type.order_nesting.Orphan">Orphan</h3>
+<h3 id="type.order_nesting.Orphan"><em>struct</em> Orphan</h3>
 <div class="doc">
 <p><span class="c">Names nothing and nothing names it.</span></p>
 </div>

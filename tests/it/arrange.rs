@@ -34,7 +34,7 @@ enum Same {
 /// items may change it.
 fn without_coupling(page: &str) -> String {
     page.split_inclusive('\n')
-        .filter(|line| !line.starts_with("<p class=\"coupling\">"))
+        .filter(|line| !line.starts_with("<div class=\"coupling\">"))
         .collect()
 }
 

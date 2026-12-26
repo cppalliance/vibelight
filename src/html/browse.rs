@@ -64,7 +64,13 @@ pub(crate) fn file(
     let _ = writeln!(out, "\"search\":{},\n\"pages\":[", json(&pack(search)));
     for (i, page) in pages.iter().enumerate() {
         let public = review.pages.get(i).map_or("", String::as_str);
-        let _ = write!(out, "{{\"review\":{},", json(&pack(public)));
+        let kind = review.kinds.get(i).copied().unwrap_or("crate");
+        let _ = write!(
+            out,
+            "{{\"kind\":{},\"review\":{},",
+            json(kind),
+            json(&pack(public))
+        );
         let data = pack(&stamp::mask(page.content));
         let page_stamp = match kept.get(page.stem) {
             Some((old_stamp, old_data)) if *old_data == data => old_stamp.as_str(),

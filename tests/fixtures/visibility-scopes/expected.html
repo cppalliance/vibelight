@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.visibility_scopes">visibility_scopes</a> <span class="dim">1</span>
 <ul>
 <li><a href="#mod.visibility_scopes.engine">engine</a> <span class="dim">1</span>
@@ -55,7 +55,7 @@
 <p><span class="c">Visibility scopes: restricted spellings, the reach each one has, and an</span> <span class="c">item whose uses need less reach than it has.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.visibility_scopes.launch">launch()</a></li>
 </ul>
@@ -68,12 +68,12 @@
 <p><span class="c">The engine: two layers under one group, and a type whose impl is</span> <span class="c">written in a sibling module.</span></p>
 </div>
 <p class="anatomy">mod: 1 type; pub 1</p>
-<h3 id="type.visibility_scopes.engine.Gauge"><span class="dim">engine::</span>Gauge</h3>
+<h3 id="type.visibility_scopes.engine.Gauge"><em>struct</em> <span class="dim">engine::</span>Gauge</h3>
 <div class="doc">
 <p><span class="c">A type with members in an impl of another module.</span></p>
 </div>
 <pre><code><span class="dim">reaches pub(crate)</span>
-<span class="k">pub</span> <span class="k">class</span> Gauge
+<span class="k">pub</span> <span class="k">struct</span> Gauge
 {
 <span class="k">pub(super):</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Reachable from the engine.</span></div>    <span class="src" id="fn.visibility_scopes.engine.Gauge.level">level</span>() -&gt; u8
@@ -85,8 +85,8 @@
 <p><span class="c">The first layer.</span></p>
 </div>
 <p class="anatomy">pub mod, reaches pub(crate): 1 type, 2 functions; pub(crate) 1, pub(in crate::engine) 1, pub(super) 1</p>
-<p class="coupling">Used by 1 module: <a href="#mod.visibility_scopes.engine.run">engine::run</a> (2). Instability 0.00.</p>
-<h3 id="type.visibility_scopes.engine.parse.Token"><span class="dim">engine::parse::</span>Token</h3>
+<div class="coupling"><div class="connections"><h2>Used by 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.visibility_scopes.engine.run"><span>engine::run</span><small>2</small></a></li></ul></div><p>Instability 0.00</p></div>
+<h3 id="type.visibility_scopes.engine.parse.Token"><em>struct</em> <span class="dim">engine::parse::</span>Token</h3>
 <div class="doc">
 <p><span class="c">A token, widened to the group so the entry point can match it.</span></p>
 </div>
@@ -109,7 +109,7 @@
 <p><span class="c">The second layer.</span></p>
 </div>
 <p class="anatomy">pub mod, reaches pub(crate): 1 function; pub 1</p>
-<p class="coupling">Uses 1 module: <a href="#mod.visibility_scopes.engine.parse">engine::parse</a> (2). Instability 1.00.</p>
+<div class="coupling"><div class="connections"><h2>Uses 1 module <small>Distinct items</small></h2><ul><li><a href="#mod.visibility_scopes.engine.parse"><span>engine::parse</span><small>2</small></a></li></ul></div><p>Instability 1.00</p></div>
 <pre><code><span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Starts a run.</span></div><span class="src" id="fn.visibility_scopes.engine.run.start">start</span>() -&gt; u8</code></pre>
 </main>

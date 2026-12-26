@@ -174,7 +174,8 @@ Open `.vibelight/index.html` directly in a browser with JavaScript enabled. The 
 
 - Press `Ctrl+K` or `/` to search declarations across the run.
 - Ctrl-click or middle-click a link to open another tab in the report. Back, Forward and reload use the address `index.html#<target>/<id>`.
-- Click a source link to copy the file and line. An item produced by a macro links to its invocation.
+- Function and method names in signatures link to their source. A macro-generated item links to its invocation. Ordinary links use the relative file path and a line fragment such as `#L42`. Browsers may ignore that fragment on raw source files.
+- When reading a local report, use **Editor** to enter your editor's registered URL pattern, for example `editor://file{path}:{line}` with the scheme your editor supports. VibeLight fills in the absolute path (including its leading slash) and line number when displaying the report. The preference stays in browser storage when available. Clear it to restore ordinary links. Hosted reports keep their web links.
 
 VibeLight parses Rust source with [syn](https://crates.io/crates/syn). It expands item-position invocations of the crate's own `macro_rules!` macros where it can. Other macros remain visible as marks. Check warnings for unresolved names and incomplete expansions.
 
@@ -182,11 +183,11 @@ VibeLight parses Rust source with [syn](https://crates.io/crates/syn). It expand
 
 The workspace lists **Facades** first, followed by **Other crates**. Each table is alphabetical. When there are no facades, a single **Targets** table lists everything. Every crate opens in the same public API view.
 
-**Exports** counts public paths, including aliases and re-exports. **Uses** and **Used by** count distinct targets with observed production references in this run. On a crate page the numbers in parentheses count distinct items, as in the [Markdown index](#the-folder). A missing reference is inconclusive, especially for method calls, dynamically dispatched calls, and uses outside the run.
+**Exports** counts public paths, including aliases and re-exports. **Uses** and **Used by** count distinct targets with observed production references in this run. On a crate page each linked target has a right-aligned count of distinct items, as in the [Markdown index](#the-folder). A missing reference is inconclusive, especially for method calls, dynamically dispatched calls, and uses outside the run.
 
 Open a crate to browse its public exports. Each overview lists the names exported directly from that crate or module, alphabetically within each kind. A binary without a library interface can still have connections and a full outline.
 
-When a crate has public modules, the sidebar groups its top-level items under **Crate root**. Click a module name to open its overview or use the chevron to expand its contents in place. The count beside a module includes its immediate exports, counting each submodule once. **Public exports** counts paths across the entire crate. Search and links retain the full path and expand the relevant groups automatically.
+When a crate has public modules, the sidebar groups its top-level items under **Crate**, above **Modules**. Click a module name to open its overview, or use + to expand and − to collapse it in place. A collapsed module counts symbols in its entire subtree. Expanding a parent hides its total. Leaf modules keep their counts. **Public exports** counts paths across the entire crate. Search and links retain the full path and expand the relevant groups automatically.
 
 Drag the sidebar’s right edge to resize it, or focus the divider and use the left and right arrow keys. Double-click the divider to restore the default width. Both views share the width across tabs and remember it on reload when browser storage is available. Hover over a shortened name to read the full path. On narrow screens, open **Exports** and scroll sideways to read long paths.
 
@@ -215,7 +216,9 @@ Select **Full outline** on the workspace page to see the original overview. It g
 
 **Layers** follow when one crate uses another: a table of how the crates stack, from the highest layer down. A crate's layer is 0 when it uses no other crate of the run, and otherwise one more than the highest layer among the crates it uses, so every use points down the table. A row has the crate's layer, the crates it uses, the crates that use it, each as a chip with the number of distinct items, and its instability. Every name has the color of its crate's role. Above the table, two lines say what a layer is and what instability measures, with a link to the page that defines it. The count beside the heading is the number of layers. The **Legend** of the notation closes the page (see [The HTML notation](#the-html-notation)), printed once for every page: a sample type first, then what each mark means.
 
-Select a crate to open its documentation and module index. Each module and type has a page inside the same offline HTML file. The sidebar lists each module once. Click its caret to expand or collapse its names, or click the name of the module to open its overview. The count covers the names listed directly under that module. Follow the path above a title to return to the module or crate. Search, links and browser history open the page containing the destination and expand the corresponding group.
+Select a crate to open its documentation and module index. In Full outline, click the crate name for this overview or **Crate** for root declarations and re-exports. Expand **Crate** to browse root symbols when present. Both views indent each level of the sidebar, show short names and count symbols recursively.
+
+Page headings identify the workspace, target or Rust item by kind and short name, such as `mod error` or `trait InferenceBroker`. Follow the breadcrumb above the title to return to any parent module or the crate. Search, links and browser history open the page containing the destination and expand the corresponding group. Function signatures start each parameter on a separate indented line. Empty parentheses stay together.
 
 A facade shows the items its users can name. Open a module for an alphabetical table of its exports and their descriptions. A bold type in the sidebar has no incoming references from other exported declarations. These types can make good starting points for a review. Each item's page shows its public path, the definition and source location, its documentation and its declaration. Private data appears dim.
 
@@ -229,9 +232,9 @@ Other crates include private modules and declarations. Their outlines also conta
 
 - **Sidebar.** The names under each module are alphabetical. Public names appear in bold and functions end in `()`. Extern items and macros remain in the module's declaration block.
 - **Macros.** The crate overview counts macros by kind and lists each one with a link to its declaration or module.
-- **Public surface.** For a library, follow each public path through modules, re-exports, globs and exported macros. Cross-crate links lead to the definition when its crate is present. The outline marks test support separately.
-- **Module pages.** Each shows the module path, source, documentation, visibility, and item counts by visibility. The coupling line links to other modules that use it or that it uses, with item counts and instability. The type index leads to individual pages. Module-level functions, constants, statics and re-exports stay together under their access labels.
-- **Type pages.** Each shows the type's full declaration with its fields, methods and implementation notes. A long list of implementation locations folds under **Implementation locations**. The link to the definition stays visible.
+- **Public API.** For a library, follow each public path through modules, re-exports, globs and exported macros. Cross-crate links lead to the definition when its crate is present. The outline marks test support separately.
+- **Module pages.** Each shows the module path, source, documentation, visibility, and item counts by visibility. **Used by** and **Uses** list linked modules with right-aligned item counts. Instability appears below the lists. The type index leads to individual pages. Access headings separate groups of declarations. Crate root groups re-exports by their written module path and sorts each group by exported name. A module's documentation appears above its entries when available.
+- **Type pages.** Each shows the type's full declaration with its fields, methods and implementation notes. The definition link stays near the heading. Implementation locations and their member names appear in a list at the bottom.
 - **Other impls:** impls with no declared type to attach to, such as blanket impls or impls for `&T` or `Box<T>`, as `implements: Trait for Type` lines.
 - **Spellings:** each item from outside the crate that the source writes in more than one way, with every spelling (see [Spellings](#spellings)).
 
@@ -314,12 +317,13 @@ In this snapshot the `modules` record says lines 16 to 33 hold the root module a
 
 ### The HTML notation
 
-Every type prints as one C++-style block with its visibility as written and the members of all its inherent impls merged in, wherever they are written. Here is a public type whose fields and methods are all private:
+Every type prints as one block with its visibility as written and the members of all its inherent impls merged in. Here is a public type whose fields and methods are all private:
 
 ```
 /// Holds the text the lexer is still reading.
-pub class Cursor
+pub struct Cursor
 {
+pub(self)
     text: String,
     pos: usize,
 
@@ -333,26 +337,26 @@ pub class Cursor
 }
 ```
 
-The header names the type after its visibility, such as `pub(crate) enum Mode`, and a type with no visibility keyword shows none. An enum, a union, and a trait keep Rust's keyword. A struct takes the C++ keyword that fits the first member its block shows: `struct` when that member is `pub`, and `class` when it is not, whatever order the source writes the members in. A tuple struct goes by its first field, and a struct that shows no member is a `struct`.
+The header uses the Rust declaration's own visibility and kind. For example, `struct Cursor` is module-private, `pub(crate) struct Cursor` is visible throughout the crate, and `pub struct Cursor` is declared public. Field and method visibility never changes the type's keyword.
 
 The body lists first what has no visibility of its own: an enum's variants, a trait's items, and the type's macro marks. The data comes next, a struct's fields, and the other members follow, because the data is what a reviewer weighs first: should these fields be here, and are these the right types? Each of the two parts sorts its members into sections by visibility, the widest first: `pub`, then what reaches the whole crate, then what reaches a deeper module, so a `pub(super)` in a module just under the root sits beside `pub(crate)`, which it means.
 
-A section opens with its label as written, such as `pub:`, `pub(crate):`, `pub(super):`, or `pub(in crate::engine):`, and `pub(self):` for no keyword, but only where the visibility changes, as in C++. `pub` is in force at the brace of a `struct` and `pub(self)` at the brace of a `class`, so neither prints that label first, and fields and methods of one visibility that follow each other share one label. An enum, a union, and a trait start with no visibility in force, so their first label prints. No C++ keyword starts at `pub(crate)`, so a struct whose first member shown is `pub(crate)` is a `class` that keeps its first label:
+The first group of members with a visibility gets an access label, as does each change of visibility. Adjacent fields and methods with the same access share a label. Private members use `pub(self)`. Tuple fields keep their access inline.
 
 ```
-pub class Run
+pub struct Run
 {
-pub(crate):
+pub(crate)
     id: RunId,
 
-pub(self):
+pub(self)
     cache: HashMap<Key, Value>,
     name: String,
 
-pub:
+pub
     static new() -> Run
 
-pub(crate):
+pub(crate)
     advance() mut
 }
 ```
@@ -371,15 +375,16 @@ A function link opens the page containing its signature and brings the preceding
 
 A facade's page prints each item of its API the same way, but as the facade's users see it: its `pub` members, none marked `#[doc(hidden)]`, and no `reaches` lines. A type's header leaves out `pub`, as in `struct Run`, since every item of the page is public; a crate's own page keeps the word, which there tells a public type from a private one. An item re-exported under another name prints under that name, and its `Defined in` line names it as its crate does.
 
-A type on a facade's page also shows the data its users cannot name, so a reader can judge what a value holds and what it costs to copy. Every field that is not `pub`, or that is hidden from the docs, is private there, whatever visibility the source gives it. It prints at half contrast as its name and type alone, with no comment, `cfg` line, or attribute, and with no blank line between two fields; a private function stays out. The keyword follows the same rule as on any page: a type whose first member shown is private data is a `class`, which starts private and prints no label for it, and a type that shows `pub` fields first is a `struct` whose private data follows under one `private:` label. A private field of a tuple struct prints dim in the header, as in `class RunId(i64)`. A type name in private data links only when the facade's API holds that type, and it counts neither for the bold types of the sidebar nor for `Named, not re-exported`:
+A facade groups fields that are restricted or hidden from documentation under `private`. It shows their names and types at half contrast so readers can judge what a value holds and what it costs to copy. Private tuple fields appear dim in the header, as in `struct RunId(i64)`. A type name in private data links only when the facade's API holds that type, and it counts neither for the bold types of the sidebar nor for `Named, not re-exported`:
 
 ```
 struct Reading
 {
+pub
     The level read.
     level: u32,
 
-private:
+private
     tries: u32,
     tap: Tap,
     marks: Vec<Mark>,

@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.comments_attach">comments_attach</a> <span class="dim">3</span></li>
 </ul>
 <hr>
@@ -24,7 +24,7 @@
 <ul class="kill">
 <li><b class="m">MACRO</b> <code>macro_rules! noop</code>, in <a href="#mod.comments_attach">comments_attach</a></li>
 </ul>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.comments_attach.Config">Config</a></li>
 <li><a href="#type.comments_attach.Holder">Holder</a></li>
@@ -32,9 +32,10 @@
 </ul>
 <h2 id="mod.comments_attach">comments_attach</h2>
 <p class="anatomy">crate root: 2 types, 1 value; pub 3</p>
-<h3 id="type.comments_attach.Config">Config</h3>
+<h3 id="type.comments_attach.Config"><em>struct</em> Config</h3>
 <pre><code><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Attached to the struct below.</span> <span class="c">Docs for Config.</span></div><span class="k">pub</span> <span class="k">struct</span> Config
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Directly above the field.</span></div>    <span class="src">first</span>: u8,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Separated from the field by a blank line.</span></div>    <span class="src">second</span>: u8, <span class="c">// Trailing comment on the same line.</span>
 <span class="gap"></span>    <span class="src">third</span>: u8,
@@ -45,12 +46,13 @@
         <span class="c">/* the count */</span>
         items: Vec&lt;u32&gt;)
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Nothing follows this comment in the struct.</span></div>}</code></pre>
-<h3 id="type.comments_attach.Holder">Holder</h3>
+<h3 id="type.comments_attach.Holder"><em>struct</em> Holder</h3>
 <div class="doc">
 <p><span class="c">A field whose type holds a comment.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Holder
 {
+<span class="k">pub:</span>
     <span class="c">/* inner */</span>
     <span class="src">items</span>: Vec&lt;u8&gt;,
 }</code></pre>

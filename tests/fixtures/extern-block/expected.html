@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.extern_block">extern_block</a></li>
 </ul>
 </nav>
@@ -11,7 +11,7 @@
 <p><span class="c">Extern blocks.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#mod.extern_block">abs()</a></li>
 <li><a href="#mod.extern_block">errno</a></li>
@@ -24,8 +24,10 @@
 {
 <span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">The last error.</span></div>    <span class="k">static</span> <span class="src">errno</span>: i32
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Absolute value.</span></div>    <span class="src">abs</span>(x: i32) -&gt; i32
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Exits the process.</span></div>    <span class="src">exit</span>(code: i32) -&gt; !
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Absolute value.</span></div>    <span class="src">abs</span>(
+        x: i32) -&gt; i32
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Exits the process.</span></div>    <span class="src">exit</span>(
+        code: i32) -&gt; !
 <span class="gap"></span><span class="k">pub(self):</span>
     <span class="src">secret</span>() -&gt; u8
 }

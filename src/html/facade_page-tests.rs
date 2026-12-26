@@ -47,27 +47,27 @@ const PUBLIC_BLOCK_CASES: &[(&str, &str, &str)] = &[
         "struct keeps public members and dims private data",
         "pub struct Holder {\n/// Counts the reads.\ncount: u32, pub value: u8, #[doc(hidden)] pub raw: u8 }\n\
          impl Holder { pub fn get(&self) -> u8 { self.value } fn bump(&mut self) {} #[doc(hidden)] pub fn secret(&self) {} }\n",
-        "struct Holder\n{\n    value: u8,\n\nprivate:\n    <count: u32,>\n    <raw: u8,>\n\npub:\n    get() -> u8\n}",
+        "struct Holder\n{\npub:\n    value: u8,\n\nprivate:\n    <count: u32,>\n    <raw: u8,>\n\npub:\n    get() -> u8\n}",
     ),
     (
-        "class with only private data shows it without label",
+        "struct labels its private data",
         "pub struct Secret { a: u8, pub(crate) b: u16 }\nimpl Secret { pub fn open(&self) -> u8 { self.a } }\n",
-        "class Secret\n{\n    <a: u8,>\n    <b: u16,>\n\npub:\n    open() -> u8\n}",
+        "struct Secret\n{\nprivate:\n    <a: u8,>\n    <b: u16,>\n\npub:\n    open() -> u8\n}",
     ),
     (
-        "sealed class with only private field",
+        "sealed struct with only private field",
         "pub struct Sealed { a: u8 }\n",
-        "class Sealed\n{\n    <a: u8,>\n}",
+        "struct Sealed\n{\nprivate:\n    <a: u8,>\n}",
     ),
     (
-        "tuple class with private field and pub method",
+        "tuple struct with private field and pub method",
         "pub struct Id(i64);\nimpl Id { pub fn get(self) -> i64 { self.0 } }\n",
-        "class Id(<i64>)\n{\npub:\n    get(self) -> i64\n}",
+        "struct Id(<i64>)\n{\npub:\n    get(\n        self) -> i64\n}",
     ),
     (
-        "tuple class starting private",
+        "tuple struct starting private",
         "pub struct Pair(u16, pub u8);\n",
-        "class Pair(<u16>, pub u8)",
+        "struct Pair(<u16>, pub u8)",
     ),
     (
         "tuple struct starting public",

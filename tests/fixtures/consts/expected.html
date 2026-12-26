@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.consts">consts</a> <span class="dim">7</span></li>
 </ul>
 <hr>
@@ -28,7 +28,7 @@
 <ul class="kill">
 <li><b class="m">MACRO</b> <code>concat!</code>, in <a href="#mod.consts">consts</a></li>
 </ul>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.consts.Config">Config</a></li>
 <li><a href="#static.consts.COUNTER">COUNTER</a></li>
@@ -39,12 +39,13 @@
 </ul>
 <h2 id="mod.consts">consts</h2>
 <p class="anatomy">crate root: 1 type, 6 values; pub 6, pub(self) 1</p>
-<h3 id="type.consts.Config">Config</h3>
+<h3 id="type.consts.Config"><em>struct</em> Config</h3>
 <div class="doc">
 <p><span class="c">A type with associated constants.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Config
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">A computed value.</span></div>    <span class="k">static</span> <span class="k">constexpr</span> <span class="src">DOUBLE</span>: u32 = Self::VERSION * 2
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">The version.</span></div>    <span class="k">static</span> <span class="k">constexpr</span> <span class="src">VERSION</span>: u32 = 3
 }</code></pre>

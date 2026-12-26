@@ -21,25 +21,26 @@
 </div>
 <p class="note" id="api">The public API of facade: 5 items, from 2 other crates. Each shows what a user of facade can name, and a type's private data, dim. Their code names <a href="#named">1 item that facade does not re-export</a>.</p>
 <h2 id="api.mod">facade</h2>
-<h3 id="api.Gauge"><span class="dim">facade::</span>Gauge</h3>
+<h3 id="api.Gauge"><em>struct</em> <span class="dim">facade::</span>Gauge</h3>
 <p class="defined">Defined in <a class="cross" href="beta.html#type.beta.parts.Gauge">beta::parts::Gauge</a>, <span class="src">src/lib.rs:7</span></p>
 <div class="doc">
 <p><span class="c">A gauge.</span></p>
 </div>
 <pre><code><span class="k">struct</span> Gauge</code></pre>
-<h3 id="api.Meter"><span class="dim">facade::</span>Meter</h3>
+<h3 id="api.Meter"><em>struct</em> <span class="dim">facade::</span>Meter</h3>
 <p class="defined">Defined in <a class="cross" href="alpha.html#type.alpha.Meter">alpha::Meter</a>, <span class="src">src/lib.rs:6</span></p>
 <div class="doc">
 <p><span class="c">A meter that reads a gauge of beta.</span></p>
 </div>
 <pre><code><span class="k">struct</span> Meter
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Through a use of the re-export at beta's root.</span></div>    <span class="src">gauge</span>: <a href="#api.Gauge">Gauge</a>,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Through beta's module path.</span></div>    <span class="src">valve</span>: <a class="cross" href="beta.html#type.beta.parts.Valve">b::parts::Valve</a>,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">A crate outside the run stays plain.</span></div>    <span class="src">stray</span>: delta::Stray,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">A crate that no follow glob allows stays plain.</span></div>    <span class="src">vendored</span>: gamma::Vendored,
 }</code></pre>
-<h3 id="type.facade.Panel"><span class="dim">facade::</span>Panel</h3>
+<h3 id="type.facade.Panel"><em>struct</em> <span class="dim">facade::</span>Panel</h3>
 <p class="defined"><span class="src">src/lib.rs:8</span></p>
 <div class="doc">
 <p><span class="c">A panel that reads through alpha's trait.</span></p>
@@ -47,9 +48,10 @@
 <pre><code><span class="k">struct</span> Panel
     : <a href="#api.Reads">alpha::Reads</a>
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">A meter from alpha.</span></div>    <span class="src">meter</span>: <a href="#api.Meter">alpha::Meter</a>,
 }</code></pre>
-<h3 id="api.Reads"><span class="dim">facade::</span>Reads</h3>
+<h3 id="api.Reads"><em>trait</em> <span class="dim">facade::</span>Reads</h3>
 <p class="defined">Defined in <a class="cross" href="alpha.html#type.alpha.Reads">alpha::Reads</a>, <span class="src">src/lib.rs:18</span></p>
 <div class="doc">
 <p><span class="c">A trait other crates implement.</span></p>
@@ -58,12 +60,13 @@
 {
     <span class="src" id="api.Reads.read">read</span>() -&gt; u32
 }</code></pre>
-<h3 id="fn.facade.show"><span class="dim">facade::</span>show</h3>
+<h3 id="fn.facade.show"><em>fn</em> <span class="dim">facade::</span>show</h3>
 <p class="defined"><span class="src">src/lib.rs:20</span></p>
 <div class="doc">
 <p><span class="c">Shows any reader.</span></p>
 </div>
-<pre><code><span class="src">show</span>&lt;T: <a href="#api.Reads">alpha::Reads</a>&gt;(reader: T&amp;) -&gt; u32</code></pre>
+<pre><code><span class="src">show</span>&lt;T: <a href="#api.Reads">alpha::Reads</a>&gt;(
+    reader: T&amp;) -&gt; u32</code></pre>
 <h2 id="named">Named, not re-exported <span class="count">1</span></h2>
 <p class="hint">What the code above names that facade does not re-export, under the crate a user of facade names it through.</p>
 <p class="via"><a class="crate" href="beta.html">beta</a> <span class="num">1 item, which no facade re-exports</span></p>

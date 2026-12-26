@@ -1,13 +1,28 @@
 /* Full outline uses the same page frame, navigation and tables as the API. */
 .outline main {max-width:1160px}
-.outline .outline-path {margin-bottom:8px;color:var(--muted);font:600 13px/1.4 "Segoe UI",system-ui,sans-serif}
-.outline .outline-path a {font:14px var(--mono)}
+main.overview > h1 {margin:0 0 12px;font:600 26px/1.25 var(--mono);letter-spacing:-.55px}
+main.overview > h1 em {font-style:normal;font-weight:400;color:var(--key)}
+/* Reserve one row above every title, including pages without ancestors. */
+.review main > section:not(:has(> .outline-path, > .stamp))::before,
+main.workspace::before, .review .outline-path, .outline section > .stamp, main.overview > .stamp {
+  display:block;height:20px;margin:0 0 8px;line-height:20px;white-space:nowrap;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:none;color:var(--muted)
+}
+.review main > section:not(:has(> .outline-path, > .stamp))::before,
+main.workspace::before {content:""}
+.review .outline-path {font:600 13px/20px "Segoe UI",system-ui,sans-serif}
+.review .outline-path a {font:14px/20px var(--mono)}
+.review .outline-path a:focus-visible {outline-offset:-2px}
 .outline h1 {margin-bottom:12px}
+.outline h2.export-module {margin:26px 0 8px;font:600 17px/1.4 var(--mono)}
+.outline .export-module + pre {margin-top:8px}
 .outline nav a b {display:inline;font:600 14px var(--mono);margin:0;padding:0;border:0}
 .outline nav a .dim {opacity:.8}
 .outline nav > a:not(.crate-name) {font-weight:600}
-.outline .stamp {float:right;font-size:12px;color:var(--muted)}
+.outline section > .stamp {text-align:right;font-size:12px}
 .outline .outline-index {margin:20px 0 26px}
+.outline ul.surface {columns:15rem;column-gap:2rem;padding-left:0;list-style:none}
+.outline ul.surface > li {break-inside:avoid;overflow-wrap:anywhere}
 .outline .outline-index tbody th {padding-block:8px}
 .outline .outline-index small {float:right}
 .outline .outline-index thead small {font-weight:600}
@@ -25,8 +40,8 @@
 .outline pre a.src:hover {text-decoration:underline}
 .outline .gap {height:10px}
 .outline .gap-box {height:0}
-.outline .mc {width:auto;margin-block:17px 6px;padding:6px .9rem;border-radius:0 4px 4px 0;border-left:2px solid color-mix(in srgb,var(--link) 48%,var(--rule));max-width:82ch;background:var(--bg)}
-.outline .mc, .outline .mc :is(p,li), .outline pre .c {font:15px/1.48 "Segoe UI",system-ui,sans-serif;color:var(--com)}
+.outline .mc {width:auto;margin-block:17px 6px;padding:6px .9rem;border-radius:0 4px 4px 0;box-shadow:inset 2px 0 color-mix(in srgb,var(--link) 48%,var(--rule));max-width:82ch;background:var(--bg);font:inherit}
+.outline .mc :is(p,li), .outline pre .c {font:15px/1.48 "Segoe UI",system-ui,sans-serif;color:var(--com)}
 .outline .mc :is(p,ul,ol) {margin:5px 0}
 .outline :is(.mc,.doc) code, .outline :is(.mc,.doc) code .c {font:14px/1.45 var(--mono);color:var(--fg)}
 .outline .mc code {padding:1px 4px;background:var(--bar);border-radius:3px}
@@ -38,25 +53,26 @@
 .outline :is(.mc,.doc) table {margin:10px 0}
 .outline :is(.mc,.doc) tbody tr {cursor:auto}
 .outline .mc .cfg {font:13px var(--mono)}
-.outline .mc:has(+ .vibelight-target) {border-color:var(--link)}
+.outline .mc:has(+ .vibelight-target) {box-shadow:inset 2px 0 var(--link)}
 
-.outline .mc .c {font:inherit;color:inherit}
+.outline .mc .c {color:var(--com)}
 .outline .mc :is(strong,b) {font-weight:600}
 .outline .mc a:not(.cross) {color:var(--link)}
 .outline .mc > :first-child {margin-top:0}
 .outline .mc > :last-child {margin-bottom:0}
 
-.outline .sources {display:inline-block;margin:0 0 10px 15px}
-.outline .sources summary {font-size:13px;font-weight:400}
-.outline .sources[open] {display:block;margin:5px 0}
-.outline .sources .source {margin:5px 0}
-.outline section > .location {color:var(--link)}
+.outline ul.sources {margin:14px 0 0;padding-left:1.25rem;font-size:13px;color:var(--muted)}
+.outline ul.sources a {color:var(--link)}
 .outline .mc + .mc {margin-top:2px}
 .outline .mc p + p {margin-top:6px}
 .outline .mc h4 + p {margin-top:0}
 
+@media(max-width:1000px){
+  main.overview {padding-top:18px}
+}
 @media(max-width:680px){
-  .outline .stamp {float:none}
-  .outline section > pre {padding:10px 8px;font-size:13px}
-  .outline .mc {margin-left:4px!important;padding-left:9px;padding-right:0}
+  main.overview > h1 {font-size:21px}
+  .outline section > .stamp {text-align:left}
+  .outline section > pre {padding:10px .9rem;font-size:13px}
+  .outline .mc {padding-right:0}
 }

@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.macros">macros</a> <span class="dim">4</span></li>
 </ul>
 <hr>
@@ -32,7 +32,7 @@
 <li><b class="m">MACRO</b> <code>attribute: tokio::main</code>, in <a href="#mod.macros">macros</a></li>
 <li><b class="m">MACRO</b> <code>attribute: tracing::instrument</code>, in <a href="#macro.3">Event</a></li>
 </ul>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.macros.Event">Event</a></li>
 <li><a href="#fn.macros.main">main()</a></li>
@@ -41,19 +41,20 @@
 </ul>
 <h2 id="mod.macros">macros</h2>
 <p class="anatomy">crate root: 2 types, 1 function, 1 value; pub 4</p>
-<h3 id="type.macros.Event">Event</h3>
+<h3 id="type.macros.Event"><em>struct</em> Event</h3>
 <p class="mark" id="macro.1"><b class="m">MACRO</b> attribute: serde_like::tag</p>
 <div class="doc">
 <p><span class="c">A type with derives and an attribute macro.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Event : Clone, Debug, PartialEq
 {
-<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c"><b class="m">MACRO</b></span><span class="c"> forward_methods!</span></div><span class="gap"></span>    <span class="src">name</span>: String, <span class="dim">[[serde(rename = "n")]]</span>
+<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c"><b class="m">MACRO</b></span><span class="c"> forward_methods!</span></div><span class="gap"></span><span class="k">pub:</span>
+    <span class="src">name</span>: String, <span class="dim">[[serde(rename = "n")]]</span>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Has an attribute macro.</span></div><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c"><b class="m">MACRO</b></span><span class="c"> attribute: tracing::instrument</span></div>    <span class="src" id="fn.macros.Event.emit">emit</span>()
 }</code></pre>
 <p class="mark" id="macro.2"><b class="m">MACRO</b> forward_methods!</p>
 <p class="mark" id="macro.3"><b class="m">MACRO</b> attribute: tracing::instrument</p>
-<h3 id="type.macros.Started">Started</h3>
+<h3 id="type.macros.Started"><em>struct</em> Started</h3>
 <div class="doc">
 <p><span class="c">Named by the module-level invocations.</span></p>
 </div>

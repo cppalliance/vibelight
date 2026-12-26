@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.comments_groups">comments_groups</a> <span class="dim">1</span>
 <ul>
 <li><a href="#mod.comments_groups.store"><b>store</b></a> <span class="dim">4</span></li>
@@ -37,7 +37,7 @@
 <p><span class="c">Comments on impl blocks and on use groups.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.comments_groups.Handle">Handle</a></li>
 <li><a href="#type.comments_groups.store.Key">Key</a></li>
@@ -54,7 +54,7 @@
 </ul>
 <h2 id="mod.comments_groups">comments_groups</h2>
 <p class="anatomy">crate root: 1 type, 4 re-exports; pub 5</p>
-<h3 id="type.comments_groups.Handle">Handle</h3>
+<h3 id="type.comments_groups.Handle"><em>struct</em> Handle</h3>
 <div class="doc">
 <p><span class="c">A handle.</span></p>
 </div>
@@ -62,25 +62,27 @@
 <div class="mc" style="margin-left:calc(6ch - .9rem)"><span class="c">Shows the handle.</span></div>    : Display
 <div class="mc" style="margin-left:calc(6ch - .9rem)"><span class="c">Persists the handle.</span></div>    , <a href="#type.comments_groups.traits.Persist">traits::Persist</a>
 {
-<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Reading.</span></div><span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Opening.</span></div><span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Opens a handle.</span></div>    <span class="k">static</span> <span class="src" id="fn.comments_groups.Handle.open">open</span>() -&gt; <a href="#type.comments_groups.Handle">Handle</a>
+<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Reading.</span></div><span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Opening.</span></div><span class="gap"></span><span class="k">pub:</span>
+<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Opens a handle.</span></div>    <span class="k">static</span> <span class="src" id="fn.comments_groups.Handle.open">open</span>() -&gt; <a href="#type.comments_groups.Handle">Handle</a>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Reads a byte.</span></div>    <span class="src" id="fn.comments_groups.Handle.get">get</span>() -&gt; u8
 }</code></pre>
+<p class="export-module">store</p>
 <pre><code><span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">The key type.</span></div><span class="k">using</span> <a href="#type.comments_groups.store.Key">store::Key</a>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Store operations, for scripts.</span></div><span class="k">using</span> <a href="#fn.comments_groups.store.read">store::read</a>
-<div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Writes replace the old value.</span></div><span class="k">using</span> <a href="#fn.comments_groups.store.write">store::write</a>
-<span class="gap"></span><span class="k">using</span> <a href="#type.comments_groups.store.Value">store::Value</a> <span class="c">// The value type.</span></code></pre>
+<span class="gap"></span><span class="k">using</span> <a href="#type.comments_groups.store.Value">store::Value</a> <span class="c">// The value type.</span>
+<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Writes replace the old value.</span></div><span class="k">using</span> <a href="#fn.comments_groups.store.write">store::write</a></code></pre>
 <h2 id="mod.comments_groups.store">store</h2>
 <div class="doc">
 <p><span class="c">Keys and values.</span></p>
 </div>
 <p class="anatomy">pub mod: 2 types, 2 functions; pub 4</p>
-<h3 id="type.comments_groups.store.Key"><span class="dim">store::</span>Key</h3>
+<h3 id="type.comments_groups.store.Key"><em>struct</em> <span class="dim">store::</span>Key</h3>
 <div class="doc">
 <p><span class="c">A key.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Key</code></pre>
-<h3 id="type.comments_groups.store.Value"><span class="dim">store::</span>Value</h3>
+<h3 id="type.comments_groups.store.Value"><em>struct</em> <span class="dim">store::</span>Value</h3>
 <div class="doc">
 <p><span class="c">A value.</span></p>
 </div>
@@ -90,7 +92,7 @@
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Writes a value.</span></div><span class="src" id="fn.comments_groups.store.write">write</span>()</code></pre>
 <h2 id="mod.comments_groups.traits">traits</h2>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.comments_groups.traits.Persist"><span class="dim">traits::</span>Persist</h3>
+<h3 id="type.comments_groups.traits.Persist"><em>trait</em> <span class="dim">traits::</span>Persist</h3>
 <div class="doc">
 <p><span class="c">Something that persists.</span></p>
 </div>

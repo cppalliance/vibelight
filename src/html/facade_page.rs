@@ -169,7 +169,7 @@ pub(crate) fn exports(facades: &[Facade<'_>]) -> Exports {
 struct Named {
     name: String,
     /// What the symbol list prints after the name: `()` for a function and
-    /// `!` for a macro, as the Public surface does.
+    /// `!` for a macro, as the Public API does.
     suffix: &'static str,
     block: Block,
     owner: usize,
@@ -887,6 +887,20 @@ impl View<'_> {
     /// writes it, and its block.
     fn item_section(&self, out: &mut String, module: &[String], named: &Named) {
         let facade = self.facade;
+        let target = &facade.owners[named.owner];
+        let kind = match named.item {
+            Some(Reach::Decl(d)) => {
+                super::render_html::declaration_labels(target.krate.decls[d].kind).0
+            }
+            Some(Reach::Value(at)) => match target.krate.modules[at.module].items[at.item].kind {
+                ItemKind::Const { .. } => "const",
+                ItemKind::Static { .. } => "static",
+                ItemKind::Fn(_) => "fn",
+                _ => "use",
+            },
+            None if named.suffix == "!" => "macro",
+            None => "use",
+        };
         let title = &facade.owners[facade.index].doc.title;
         let mut crumb = format!("{title}::");
         for part in module {
@@ -895,12 +909,11 @@ impl View<'_> {
         }
         let _ = writeln!(
             out,
-            "<h3 id=\"{}\"><span class=\"dim\">{}</span>{}</h3>",
+            "<h3 id=\"{}\"><em>{kind}</em> <span class=\"dim\">{}</span>{}</h3>",
             attr(&named.id),
             escape(&crumb),
             escape(&named.name)
         );
-        let target = &facade.owners[named.owner];
         if let Some(defined) = &named.defined {
             let loc = target.krate.real_loc(defined.loc);
             let file = format!("{}:{}", target.krate.files[loc.file].rel, loc.line);

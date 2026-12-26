@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.surface">surface</a> <span class="dim">4</span>
 <ul>
 <li><a href="#mod.surface.api"><b>api</b></a> <span class="dim">1</span>
@@ -84,7 +84,7 @@
 <ul class="kill">
 <li><b class="m">MACRO</b> <code>macro_rules! hello</code>, in <a href="#mod.surface">surface</a></li>
 </ul>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#mod.surface.api">api</a></li>
 <li><a href="#mod.surface.api.v1">api::v1</a></li>
@@ -108,31 +108,39 @@
 </ul>
 <h2 id="mod.surface">surface</h2>
 <p class="anatomy">crate root: 2 types, 1 function, 1 value, 8 re-exports; pub 11, pub(crate) 1</p>
-<h3 id="type.surface.Internal">Internal</h3>
+<h3 id="type.surface.Internal"><em>struct</em> Internal</h3>
 <div class="doc">
 <p><span class="c">A crate-only type.</span></p>
 </div>
 <pre><code><span class="k">pub(crate)</span> <span class="k">struct</span> Internal</code></pre>
-<h3 id="type.surface.Fake">Fake</h3>
+<h3 id="type.surface.Fake"><em>struct</em> Fake</h3>
 <div class="doc">
 <p><span class="c">A fake for tests and benches.</span></p>
 </div>
 <pre><code> <span class="c">cfg: </span><span class="c">any(test, feature = "test-support")</span>
 <span class="k">pub</span> <span class="k">struct</span> Fake</code></pre>
+<p class="export-module">detail</p>
+<pre><code><span class="k">pub:</span>
+<span class="k">using</span> <a href="#type.surface.detail.Handle">detail::Handle</a>
+<span class="k">using</span> kit = detail::tools</code></pre>
+<p class="export-module">prelude</p>
+<pre><code><span class="k">pub:</span>
+<span class="k">using</span> prelude::*</code></pre>
+<p class="export-module">std::collections</p>
+<pre><code><span class="k">pub:</span>
+<span class="k">using</span> std::collections::BTreeMap</code></pre>
+<p class="export-module">values</p>
+<pre><code><span class="k">pub:</span>
+<span class="k">using</span> <a href="#fn.surface.values.build">values::build</a>
+<span class="k">using</span> <a href="#static.surface.values.CURRENT">values::CURRENT</a>
+<span class="k">using</span> <a href="#fn.surface.values.inner.deep">values::deep</a>
+<span class="k">using</span> <a href="#const.surface.values.MAX">values::MAX</a></code></pre>
 <div class="doc">
 <p><span class="c">Says hello.</span></p>
 </div>
 <pre><code> <span class="c"><b class="m">MACRO</b></span><span class="c"> macro_rules! hello</span>
 <span class="gap"></span><span class="k">pub:</span>
-<span class="k">using</span> prelude::*
-<span class="k">using</span> std::collections::BTreeMap
-<span class="k">using</span> <a href="#fn.surface.values.build">values::build</a>
-<span class="k">using</span> <a href="#static.surface.values.CURRENT">values::CURRENT</a>
-<span class="k">using</span> <a href="#fn.surface.values.inner.deep">values::deep</a>
-<span class="k">using</span> <a href="#type.surface.detail.Handle">detail::Handle</a>
-<span class="k">using</span> kit = detail::tools
-<span class="k">using</span> <a href="#const.surface.values.MAX">values::MAX</a>
-<span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">The number of calls so far.</span></div><span class="k">static</span> <span class="src" id="static.surface.CALLS">CALLS</span>: u8 = 0
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">The number of calls so far.</span></div><span class="k">static</span> <span class="src" id="static.surface.CALLS">CALLS</span>: u8 = 0
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(0ch - .9rem)"><span class="c">Starts the library.</span></div><span class="src" id="fn.surface.start">start</span>()</code></pre>
 <p class="mark" id="macro.1"><b class="m">MACRO</b> macro_rules! hello</p>
 <h2 id="mod.surface.api">api</h2>
@@ -147,19 +155,20 @@
 <p><span class="c">The first version.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type, 1 function; pub 2</p>
-<h3 id="type.surface.api.v1.Request"><span class="dim">api::v1::</span>Request</h3>
+<h3 id="type.surface.api.v1.Request"><em>struct</em> <span class="dim">api::v1::</span>Request</h3>
 <div class="doc">
 <p><span class="c">A request.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Request</code></pre>
 <pre><code><span class="k">pub:</span>
-<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Sends a request.</span></div><span class="src" id="fn.surface.api.v1.send">send</span>(request: <a href="#type.surface.api.v1.Request">Request</a>) -&gt; u8</code></pre>
+<div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Sends a request.</span></div><span class="src" id="fn.surface.api.v1.send">send</span>(
+    request: <a href="#type.surface.api.v1.Request">Request</a>) -&gt; u8</code></pre>
 <h2 id="mod.surface.detail">detail</h2>
 <div class="doc">
 <p><span class="c">Hidden helpers.</span></p>
 </div>
 <p class="anatomy">mod: 1 type, 1 function; pub 2</p>
-<h3 id="type.surface.detail.Handle"><span class="dim">detail::</span>Handle</h3>
+<h3 id="type.surface.detail.Handle"><em>struct</em> <span class="dim">detail::</span>Handle</h3>
 <div class="doc">
 <p><span class="c">A handle made public through a re-export.</span></p>
 </div>
@@ -172,7 +181,7 @@
 <p><span class="c">Tools reached only through a re-export.</span></p>
 </div>
 <p class="anatomy">pub mod: 1 type; pub 1</p>
-<h3 id="type.surface.detail.tools.Tool"><span class="dim">detail::tools::</span>Tool</h3>
+<h3 id="type.surface.detail.tools.Tool"><em>struct</em> <span class="dim">detail::tools::</span>Tool</h3>
 <div class="doc">
 <p><span class="c">A tool.</span></p>
 </div>
@@ -182,7 +191,7 @@
 <p><span class="c">Names a glob brings in.</span></p>
 </div>
 <p class="anatomy">mod: 1 type, 1 function; pub 2</p>
-<h3 id="type.surface.prelude.Marker"><span class="dim">prelude::</span>Marker</h3>
+<h3 id="type.surface.prelude.Marker"><em>struct</em> <span class="dim">prelude::</span>Marker</h3>
 <div class="doc">
 <p><span class="c">A marker a glob re-exports.</span></p>
 </div>

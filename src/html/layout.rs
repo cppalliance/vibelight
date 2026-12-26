@@ -542,15 +542,11 @@ fn reaches_line(meta: &Meta, indent: usize, shown: Option<Access>) -> Option<Lin
 
 /// Which of its sections' labels a block prints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Labels<'a> {
+pub(super) enum Labels {
     /// Every section opens with its label, as in a module's block.
     Every,
-    /// A section opens with its label only where its visibility differs
-    /// from the one in force, as in the body of a C++ class. The value is
-    /// the visibility in force at the opening brace: `pub` in a `struct`,
-    /// `pub(self)` in a `class`, and none in any other body, whose first
-    /// label then prints.
-    Changes(Option<&'a str>),
+    /// Label the first group and each change in visibility.
+    Changes,
 }
 
 /// Joins a type body's or a module block's groups: the unlabeled groups
@@ -560,7 +556,7 @@ pub(super) enum Labels<'a> {
 pub(super) fn join_sections<const N: usize>(
     first: impl IntoIterator<Item = Vec<Entry>>,
     sets: [Sections<N>; 2],
-    labels: Labels<'_>,
+    labels: Labels,
     block: &mut Block,
 ) {
     let mut first = first.into_iter().flatten().peekable();
@@ -570,10 +566,7 @@ pub(super) fn join_sections<const N: usize>(
         }
         join_entries(first, block);
     }
-    let mut in_force = match labels {
-        Labels::Every => None,
-        Labels::Changes(start) => start.map(str::to_owned),
-    };
+    let mut in_force = None;
     for set in sets {
         for ((_, spelling), groups) in set {
             if groups.iter().all(Vec::is_empty) {
@@ -607,8 +600,7 @@ pub(super) fn is_label(line: &Line) -> bool {
 }
 
 /// Whether a line is the brace that opens a block's body: `{` alone, at no
-/// indent. The first member of a `struct` or a `class` follows it with no
-/// label between.
+/// indent.
 pub(super) fn is_open(line: &Line) -> bool {
     line.indent == 0 && matches!(line.spans.as_slice(), [Span::Code(text)] if text == "{")
 }
@@ -821,7 +813,7 @@ mod tests {
 
     /// Joins a body's data, `pub` and then any `rest`, and its members,
     /// `pub` and then private, as `labels` says.
-    fn joined(rest: &[&str], labels: Labels<'_>) -> Vec<String> {
+    fn joined(rest: &[&str], labels: Labels) -> Vec<String> {
         let entry = |text: &str| Entry {
             name: String::new(),
             lines: lines(&[text]),
@@ -846,22 +838,13 @@ mod tests {
     fn a_label_prints_only_where_the_visibility_changes() {
         let with = |head: &[&'static str]| [head, &["get()", "", "pub(self):", "check()"]].concat();
         assert_eq!(
-            joined(&[], Labels::Changes(Some("pub"))),
-            with(&["x: u8,", ""]),
-            "`pub` is in force at the brace and still in force at the first member"
-        );
-        assert_eq!(
-            joined(&[], Labels::Changes(None)),
+            joined(&[], Labels::Changes),
             with(&["pub:", "x: u8,", ""]),
-            "with nothing in force the first label prints"
+            "public fields and methods share the first label"
         );
         assert_eq!(
-            joined(&[], Labels::Changes(Some("pub(self)"))),
-            with(&["pub:", "x: u8,", ""])
-        );
-        assert_eq!(
-            joined(&["y: u8,"], Labels::Changes(Some("pub"))),
-            with(&["x: u8,", "", "pub(self):", "y: u8,", "", "pub:"]),
+            joined(&["y: u8,"], Labels::Changes),
+            with(&["pub:", "x: u8,", "", "pub(self):", "y: u8,", "", "pub:"]),
             "the members' `pub` follows private data, so its label prints"
         );
     }

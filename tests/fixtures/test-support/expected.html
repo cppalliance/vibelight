@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.test_support">test_support</a> <span class="dim">6</span>
 <ul>
 <li><a href="#mod.test_support.fakes"><b>fakes</b></a> <span class="dim">2</span></li>
@@ -34,7 +34,7 @@
 <p><span class="c">Test-support code beside production code.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.test_support.Engine">Engine</a></li>
 <li><a href="#mod.test_support.fakes">fakes</a> (test support)</li>
@@ -48,50 +48,53 @@
 </ul>
 <h2 id="mod.test_support">test_support</h2>
 <p class="anatomy">crate root: 5 types, 1 function; pub 6</p>
-<h3 id="type.test_support.Engine">Engine</h3>
+<h3 id="type.test_support.Engine"><em>struct</em> Engine</h3>
 <div class="doc">
 <p><span class="c">A production engine.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Engine
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">The model it talks to.</span></div>    <span class="src">model</span>: <a href="#type.test_support.Model">Model</a>,
 }</code></pre>
-<h3 id="type.test_support.Model">Model</h3>
+<h3 id="type.test_support.Model"><em>struct</em> Model</h3>
 <div class="doc">
 <p><span class="c">A production model.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Model</code></pre>
-<h3 id="type.test_support.Recording">Recording</h3>
+<h3 id="type.test_support.Recording"><em>struct</em> Recording</h3>
 <div class="doc">
 <p><span class="c">Used only by test support.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Recording</code></pre>
-<h3 id="type.test_support.Live">Live</h3>
+<h3 id="type.test_support.Live"><em>struct</em> Live</h3>
 <div class="doc">
 <p><span class="c">Production only.</span></p>
 </div>
 <pre><code> <span class="c">cfg: </span><span class="c">not(test)</span>
 <span class="k">pub</span> <span class="k">struct</span> Live</code></pre>
-<h3 id="type.test_support.ScriptedChat">ScriptedChat</h3>
+<h3 id="type.test_support.ScriptedChat"><em>struct</em> ScriptedChat</h3>
 <div class="doc">
 <p><span class="c">A chat that plays back a script, for tests and benches.</span></p>
 </div>
 <pre><code> <span class="c">cfg: </span><span class="c">any(test, feature = "test-support")</span>
 <span class="k">pub</span> <span class="k">struct</span> ScriptedChat
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">The model the script stands in for.</span></div>    <span class="src">model</span>: <a href="#type.test_support.Model">Model</a>,
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Where it records.</span></div>    <span class="src">recording</span>: <a href="#type.test_support.Recording">Recording</a>,
 }</code></pre>
 <pre><code><span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(0ch - .9rem)"><span class="c">Records into the recording.</span></div> <span class="c">cfg: </span><span class="c">any(test, feature = "test-support")</span>
-<span class="src" id="fn.test_support.record">record</span>(into: <a href="#type.test_support.Recording">Recording</a> mut&amp;)</code></pre>
+<span class="src" id="fn.test_support.record">record</span>(
+    into: <a href="#type.test_support.Recording">Recording</a> mut&amp;)</code></pre>
 <h2 id="mod.test_support.fakes">fakes</h2>
 <div class="doc">
 <p><span class="c">Fakes for tests and benches.</span></p>
 </div>
 <pre><code> <span class="c">cfg: </span><span class="c">any(test, feature = "test-support")</span></code></pre>
 <p class="anatomy">pub mod: 1 type, 1 function; pub 2</p>
-<h3 id="type.test_support.fakes.FakeClock"><span class="dim">fakes::</span>FakeClock</h3>
+<h3 id="type.test_support.fakes.FakeClock"><em>struct</em> <span class="dim">fakes::</span>FakeClock</h3>
 <div class="doc">
 <p><span class="c">A fake clock.</span></p>
 </div>

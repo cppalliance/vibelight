@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.body_uses">body_uses</a> <span class="dim">8</span></li>
 <li><a href="#impls">Other impls</a></li>
 </ul>
@@ -27,7 +27,7 @@
 <p><span class="c">Types that only function bodies name.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#fn.body_uses.list">list()</a></li>
 <li><a href="#type.body_uses.Listed">Listed</a></li>
@@ -40,22 +40,22 @@
 </ul>
 <h2 id="mod.body_uses">body_uses</h2>
 <p class="anatomy">crate root: 7 types, 1 function; pub 8</p>
-<h3 id="type.body_uses.Listed">Listed</h3>
+<h3 id="type.body_uses.Listed"><em>struct</em> Listed</h3>
 <div class="doc">
 <p><span class="c">Named only inside a free function's body.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Listed</code></pre>
-<h3 id="type.body_uses.Marker">Marker</h3>
+<h3 id="type.body_uses.Marker"><em>struct</em> Marker</h3>
 <div class="doc">
 <p><span class="c">Named only in a trait's default method body.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Marker</code></pre>
-<h3 id="type.body_uses.Probe">Probe</h3>
+<h3 id="type.body_uses.Probe"><em>struct</em> Probe</h3>
 <div class="doc">
 <p><span class="c">Named only inside a method body of another type.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Probe</code></pre>
-<h3 id="type.body_uses.Lister">Lister</h3>
+<h3 id="type.body_uses.Lister"><em>trait</em> Lister</h3>
 <div class="doc">
 <p><span class="c">Lists things.</span></p>
 </div>
@@ -63,23 +63,25 @@
 {
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Marks.</span></div>    <span class="src" id="fn.body_uses.Lister.mark">mark</span>()
 }</code></pre>
-<h3 id="type.body_uses.Lonely">Lonely</h3>
+<h3 id="type.body_uses.Lonely"><em>struct</em> Lonely</h3>
 <div class="doc">
 <p><span class="c">Named only inside its own method body, so it stays unconnected.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Lonely
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Makes another one.</span></div>    <span class="k">static</span> <span class="src" id="fn.body_uses.Lonely.again">again</span>()
 }</code></pre>
-<h3 id="type.body_uses.Runner">Runner</h3>
+<h3 id="type.body_uses.Runner"><em>struct</em> Runner</h3>
 <div class="doc">
 <p><span class="c">Runs things.</span></p>
 </div>
 <pre><code><span class="k">pub</span> <span class="k">struct</span> Runner
 {
+<span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Makes a probe.</span></div>    <span class="src" id="fn.body_uses.Runner.probe">probe</span>()
 }</code></pre>
-<h3 id="type.body_uses.Wrapped">Wrapped</h3>
+<h3 id="type.body_uses.Wrapped"><em>struct</em> Wrapped</h3>
 <div class="doc">
 <p><span class="c">Named only inside an impl on a wrapper of itself, so it stays</span> <span class="c">unconnected.</span></p>
 </div>

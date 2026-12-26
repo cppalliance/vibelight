@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.unions">unions</a> <span class="dim">2</span></li>
 </ul>
 <hr>
@@ -20,14 +20,14 @@
 <p><span class="c">Unions.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.unions.Bits">Bits</a></li>
 <li><a href="#type.unions.Hidden">Hidden</a></li>
 </ul>
 <h2 id="mod.unions">unions</h2>
 <p class="anatomy">crate root: 2 types; pub 2</p>
-<h3 id="type.unions.Bits">Bits</h3>
+<h3 id="type.unions.Bits"><em>union</em> Bits</h3>
 <div class="doc">
 <p><span class="c">Raw bits viewed two ways.</span></p>
 </div>
@@ -40,7 +40,7 @@
 <span class="gap"></span><span class="k">pub(self):</span>
     <span class="src">raw</span>: [u8; 4],
 }</code></pre>
-<h3 id="type.unions.Hidden">Hidden</h3>
+<h3 id="type.unions.Hidden"><em>union</em> Hidden</h3>
 <div class="doc">
 <p><span class="c">A union with only private fields.</span></p>
 </div>

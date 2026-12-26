@@ -1,6 +1,6 @@
 <nav>
 <ul>
-<li><a href="#surface">Public surface</a></li>
+<li><a href="#surface">Public API</a></li>
 <li><a href="#mod.impls">impls</a> <span class="dim">4</span></li>
 <li><a href="#impls">Other impls</a></li>
 </ul>
@@ -23,7 +23,7 @@
 <p><span class="c">Impl blocks of every kind.</span></p>
 </div>
 <p class="kill"><b class="m">MACROS:</b> none</p>
-<h2 id="surface">Public surface</h2>
+<h2 id="surface">Public API</h2>
 <ul class="surface">
 <li><a href="#type.impls.Describe">Describe</a></li>
 <li><a href="#type.impls.Holder">Holder</a></li>
@@ -32,7 +32,7 @@
 </ul>
 <h2 id="mod.impls">impls</h2>
 <p class="anatomy">crate root: 4 types; pub 4</p>
-<h3 id="type.impls.Describe">Describe</h3>
+<h3 id="type.impls.Describe"><em>trait</em> Describe</h3>
 <div class="doc">
 <p><span class="c">Describes itself.</span></p>
 </div>
@@ -40,17 +40,18 @@
 {
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Returns a description.</span></div>    <span class="src" id="fn.impls.Describe.describe">describe</span>() -&gt; String
 }</code></pre>
-<h3 id="type.impls.Holder">Holder</h3>
+<h3 id="type.impls.Holder"><em>struct</em> Holder</h3>
 <div class="doc">
 <p><span class="c">A generic holder.</span></p>
 </div>
-<pre><code><span class="k">pub</span> <span class="k">class</span> Holder&lt;'a, T&gt;
+<pre><code><span class="k">pub</span> <span class="k">struct</span> Holder&lt;'a, T&gt;
 {
+<span class="k">pub(self):</span>
     <span class="src">item</span>: T&amp; 'a,
 <span class="gap"></span><span class="k">pub:</span>
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Returns the held item.</span></div>    <span class="src" id="fn.impls.Holder.item">item</span>() -&gt; T&amp; 'a
 }</code></pre>
-<h3 id="type.impls.Render">Render</h3>
+<h3 id="type.impls.Render"><em>trait</em> Render</h3>
 <div class="doc">
 <p><span class="c">Renders itself.</span></p>
 </div>
@@ -58,15 +59,17 @@
 {
 <div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Renders to a string.</span></div>    <span class="src" id="fn.impls.Render.render">render</span>() -&gt; String
 }</code></pre>
-<h3 id="type.impls.Widget">Widget</h3>
+<h3 id="type.impls.Widget"><em>struct</em> Widget</h3>
 <div class="doc">
 <p><span class="c">A type with split impls and trait impls.</span></p>
 </div>
-<pre><code><span class="k">pub</span> <span class="k">class</span> Widget : Display, From&lt;str&amp; 'a&gt;, unsafe Send, !Sync
+<pre><code><span class="k">pub</span> <span class="k">struct</span> Widget : Display, From&lt;str&amp; 'a&gt;, unsafe Send, !Sync
 {
+<span class="k">pub(self):</span>
     <span class="src">id</span>: u32,
 <span class="gap"></span><span class="k">pub:</span>
-<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Makes a widget.</span></div>    <span class="k">static</span> <span class="src" id="fn.impls.Widget.new">new</span>(id: u32) -&gt; <a href="#type.impls.Widget">Widget</a>
+<div class="mc first" style="margin-left:calc(4ch - .9rem)"><span class="c">Makes a widget.</span></div>    <span class="k">static</span> <span class="src" id="fn.impls.Widget.new">new</span>(
+        id: u32) -&gt; <a href="#type.impls.Widget">Widget</a>
 <span class="gap gap-box"></span><div class="mc" style="margin-left:calc(4ch - .9rem)"><span class="c">Returns the identifier.</span></div>    <span class="src" id="fn.impls.Widget.id">id</span>() -&gt; u32
 }</code></pre>
 <h2 id="impls">Other impls</h2>
