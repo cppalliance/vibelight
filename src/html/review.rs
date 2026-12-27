@@ -304,7 +304,7 @@ impl View<'_> {
                 .iter()
                 .map(|(other, count)| Connection {
                     href: format!("{other}.html"),
-                    name: other.to_string(),
+                    name: other.clone(),
                     count: *count,
                 })
                 .collect();
@@ -366,8 +366,7 @@ impl View<'_> {
         if root_group {
             let _ = write!(
                 nav,
-                "<details class=\"scope\"><summary><a href=\"#overview\">Crate</a><small>{}</small></summary>",
-                symbols
+                "<details class=\"scope\"><summary><a href=\"#overview\">Crate</a><small>{symbols}</small></summary>",
             );
         }
         for label in [
