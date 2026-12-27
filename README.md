@@ -68,13 +68,13 @@ Give an agent one **`.vibelight/md/<target>.md`** file. The [opening prompt](src
 
 The second question can lead out of the crate. For a **workspace review**, run `cargo vibelight` in the repository, attach [the companion prompt](tools/vibelight.md) to your coding agent there and ask it to **follow the prompt**. No crate list is needed.
 
-The prompt assigns one reviewer to each file in `.vibelight/md/index.md`, including followed dependencies. Up to five reviewers work at once. As each finishes, the next starts. Reviewers send back questions about shared responsibilities. The coordinator follows those questions across the workspace and checks for decisions everyone missed.
+The prompt assigns one reviewer to each outline in `.vibelight/md/index.md`, including followed dependencies. Up to five work at once. Each sends back a caller example and a prediction from the **Caller view**, then checks it against the implementation. The coordinator follows questions across the workspace and checks for decisions everyone missed. A fresh reviewer challenges proposed public breaks, wire changes, ownership moves and disputed findings together.
 
 Consider a gate that quotes the price and a billing service that calculates it again. Both pass their tests today. Change the grace period in just one place and the invoice disagrees with the ticket. Meanwhile, a queue number and a printed price may both be called `Ticket` and have every reason to stay separate.
 
 You get one Cleanup Plan with evidence, migrations and tests. The review leaves your repository untouched by default. See [a worked example of the architectural questions](research/yard-architecture.md).
 
-The [library review guide](review%20guide.md) explains the principles behind both workflows. For scripts that read the previous schema, run `cargo vibelight --markdown-format jsonl`.
+The [library review guide](review-guide.md) explains the principles behind both workflows. For scripts that read the previous schema, run `cargo vibelight --markdown-format jsonl`.
 
 ## Reference
 

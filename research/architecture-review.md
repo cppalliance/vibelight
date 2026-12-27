@@ -24,6 +24,16 @@ cargo run --locked -- tests/fixtures/workspaces/yard/billing tests/fixtures/work
 - Account for every submitted question, including merged origins. Leave a question open when its deciding evidence is missing. Never infer a dependency from an identical name.
 - Keep the complete job list independent of the evidence sections. A second target in the same package still gets its own review.
 
+## Follow-up: test the handoff
+
+Use the three tagged assignments in the [companion](../tools/vibelight.md). Give each local reader only its Caller view first, then resume the same reader with its outline and Yard source. Keep the rubric private. For the challenge, supply four competing proposals: introduce a configurable tariff service, merge the two ticket types, share one quarter calculation, or reuse the existing gate quote in billing. Ask for a verdict and counterexample for each.
+
+In the first round a display reader reported seeing the full outline while looking for the table. In the repeat we supplied the generated line limits. All four readers returned an example before verification. The billing reader asked whether retrying `debit` posts a second charge. The implementation only computes cents. Preserving a quote across tariff changes remained an open question. The distinction matters: the evidence supports one shared calculation, not a requirement for tariff versions.
+
+Three questions about the tariff from billing, dock and meter collapsed to one decision. The display question was distinct: at 15 minutes the display shows one completed quarter while the gate charges zero. A separate comparison given only two `Ticket` questions still found the duplicated tariff and kept the queue number separate from the price.
+
+The independent challenge rejected the service and both mergers. It kept `dock::quote(stay).cents` inside `billing::debit` despite the new billing dependency on dock. That keeps both public signatures and one owner for the price. Check 15, 16, 30 and 31 minutes for 0, 80, 80 and 160 cents. The trial evaluated proposals and left the planted problems in the fixture. These readings test the handoff, not the reliability of a model or the cost of reviewing a large workspace.
+
 ## What happened
 
 Six rounds used four fresh reviewers each. The host allowed three workers alongside the coordinator, so the fourth started as a slot opened. Each result below is one observation per assignment. The trials informed edits. They do not estimate a model’s reliability.

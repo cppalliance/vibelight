@@ -10,7 +10,7 @@ This matters even when a machine writes every line of code. A model has finite c
 
 ## Try to use it
 
-Begin with the public declarations and their comments. Set aside the implementation, private fields, and automated warnings. Give yourself the same information a new caller would have.
+Begin with the public declarations and their comments. The Markdown **Caller view** includes private and restricted fields. Use them to see which values a caller can construct or edit directly. A private collection does not promise ordering, performance or persistence. Save private behavior and automated warnings for verification.
 
 1. Describe the library’s responsibility in one sentence. Name the decisions it makes on behalf of its callers.
 2. Pick a routine task, a failure to recover from, and a plausible change in requirements. Use real examples from callers or documentation when available.

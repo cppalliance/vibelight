@@ -17,6 +17,31 @@ fn index(repo: &Path, format: &str) -> String {
 }
 
 #[test]
+fn review_assignments_have_unique_separate_instruction_ranges() {
+    let companion = include_str!("../../tools/vibelight.md");
+    let mut previous = 0;
+    for role in ["caller", "analysis", "challenge"] {
+        let name = format!("slop-{role}-instructions");
+        let open = format!("<{name}>");
+        let close = format!("</{name}>");
+        let tags: Vec<_> = companion
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains(&open) || line.contains(&close))
+            .collect();
+        assert_eq!(tags.len(), 2, "{name}");
+        let [(start, first), (end, last)] = [tags[0], tags[1]];
+        assert_eq!((first, last), (open.as_str(), close.as_str()));
+        assert!(previous < start && start + 1 < end);
+        assert!(
+            companion.lines().take(start).any(|l| l.contains(&name)),
+            "missing assignment for {name}"
+        );
+        previous = end;
+    }
+}
+
+#[test]
 fn shared_inputs_and_similar_names_are_distinct_evidence() {
     let (_tmp, repo) = workspace_copy("yard", MEMBERS);
     let report = index(&repo, "markdown");
