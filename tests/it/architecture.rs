@@ -74,6 +74,10 @@ fn cycle_leads_work_for_an_isolated_binary_and_respect_quiet() {
     assert!(target.contains("## Internal declarations"));
     assert!(target.contains("## Internal review"));
     assert!(
+        target.contains("a uses b (1) [lexical]\nb uses a (1) [lexical]"),
+        "{target}"
+    );
+    assert!(
         target.contains("→ b::Bee  src/main.rs:2  [lexical]"),
         "{target}"
     );
@@ -96,7 +100,7 @@ fn cycle_leads_work_for_an_isolated_binary_and_respect_quiet() {
     assert!(a.contains("→ b::Bee  src/main.rs:2\n"));
     assert!(!a.contains("→ b::Ant"));
     assert!(b.contains("→ a::Ay  src/main.rs:1\n"));
-    assert!(graph.contains("a uses b (2)\nb uses a (1)"));
+    assert!(graph.contains("a uses b (2)\nb uses a (1)\n"));
     assert!(!graph.contains("→ b::Bee"));
     assert!(target.contains("[Module dependencies "));
     assert!(!target.contains("`a` uses `b`"));

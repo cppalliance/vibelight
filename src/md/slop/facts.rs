@@ -246,14 +246,13 @@ impl<'a> Facts<'a> {
         (crates.into_iter().collect(), tests.into_iter().collect())
     }
 
-    /// Returns the bodies of the run whose direct calls resolve to an item
-    /// of the target.
-    pub(crate) fn direct_callers(&self, item: ItemRef) -> Vec<String> {
+    /// Keep taking a function as a value separate from calling it by path.
+    pub(crate) fn function_users(&self, item: ItemRef, role: Role) -> Vec<String> {
         let AnalysisTarget { run, target: t } = self.target;
         let at = ItemId { target: t, item };
         let callers = run
             .edges_to(at)
-            .filter(|edge| edge.kind == PathKind::Call(Role::Call))
+            .filter(|edge| edge.kind == PathKind::Call(role))
             .map(|edge| {
                 let caller = run.body_items[edge.target][edge.body].map(|item| ItemId {
                     target: edge.target,

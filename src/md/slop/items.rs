@@ -23,6 +23,7 @@ use crate::model::{
     ModId, Param, Receiver, Shape, Sig, Text, TypeRef, ValueRef, Variant, VariantFields, Where,
     name_order,
 };
+use crate::model_body::Role;
 use crate::module_graph::{self, ModEdge};
 use crate::test_support::is_test_support;
 
@@ -697,8 +698,17 @@ fn push_fn(outline: &mut Outline<'_>, place: &Place<'_>, sig: &Sig) {
         .opt_strs("lints", meta.lints.iter().map(String::as_str))
         .flag("test_support", place.support())
         .opt_list("param_docs", param_docs(sig, &krate.refs))
-        .opt_strs("direct_callers", facts.direct_callers(place.item))
-        .opt_strs("reexported_by", facts.reexported_by(place.item))
+        .opt_strs(
+            "direct_callers",
+            facts.function_users(place.item, Role::Call),
+        );
+    if outline.format == crate::md::Format::Markdown {
+        obj.opt_strs(
+            "used_as_value_by",
+            facts.function_users(place.item, Role::ValueEscape),
+        );
+    }
+    obj.opt_strs("reexported_by", facts.reexported_by(place.item))
         .opt_strs("crates", crates)
         .opt_strs("tests", tests)
         .opt_node("body", body)

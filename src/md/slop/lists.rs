@@ -140,17 +140,18 @@ pub(crate) fn deps(outline: &Outline<'_>, order: &[ModId]) -> Vec<Node> {
     let modules = &krate.modules;
     let mut out = Vec::new();
     for &m in order {
-        let mut edges: Vec<(ModId, usize)> = (run.graph[t][m].iter())
-            .map(|(&to, edge)| (to, edge.items))
-            .collect();
+        let mut edges: Vec<_> = run.graph[t][m].iter().collect();
         if edges.is_empty() {
             continue;
         }
-        edges.sort_by(|a, b| path_order(&modules[a.0].path, &modules[b.0].path));
+        edges.sort_by(|a, b| path_order(&modules[*a.0].path, &modules[*b.0].path));
         let uses = (edges.into_iter())
-            .map(|(to, n)| {
+            .map(|(&to, edge)| {
                 let mut dep = Obj::empty();
-                dep.str("path", module_path(krate, to)).num("n", n);
+                dep.str("path", module_path(krate, to)).num("n", edge.items);
+                if outline.format == crate::md::Format::Markdown {
+                    dep.flag("lexical", !edge.resolved);
+                }
                 dep.build()
             })
             .collect();

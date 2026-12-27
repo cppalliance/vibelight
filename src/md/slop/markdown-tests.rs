@@ -250,6 +250,28 @@ fn wide_evidence_wraps_without_dropping_unicode_or_the_tail() {
 }
 
 #[test]
+fn a_function_value_is_evidence_for_migration_not_a_direct_call() {
+    let text = review(&[(
+        "src/lib.rs",
+        r"fn format(n: u8) -> String { n.to_string() }
+pub fn label(n: u8) -> String { format(n) }
+pub fn labels(xs: Vec<u8>) -> Vec<String> { xs.into_iter().map(format).collect() }
+pub fn handlers() -> [fn(u8) -> String; 2] { [format, format] }",
+    )]);
+    let (api, internal, facts) = sections(&text);
+    for section in [api, internal] {
+        assert!(!section.contains("used as value by") && !section.contains("direct callers"));
+    }
+    let compact = facts.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        compact.contains(
+            "format src/lib.rs:1 | direct callers label | used as value by handlers, labels |"
+        ),
+        "{facts}"
+    );
+}
+
+#[test]
 fn cycles_keep_their_actual_evidence_mode() {
     let cycle = |mode, subject| {
         let mut record = slop::Obj::new("lead");

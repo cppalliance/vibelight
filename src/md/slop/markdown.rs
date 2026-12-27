@@ -214,6 +214,7 @@ pub(super) fn supporting(key: &str) -> bool {
             | "named_by"
             | "reexported_by"
             | "direct_callers"
+            | "used_as_value_by"
             | "body"
             | "ops"
             | "comments"
@@ -292,9 +293,14 @@ fn references(out: &mut String, records: &[Node]) -> Vec<(&'static str, usize)> 
                             .iter()
                             .map(|d| {
                                 format!(
-                                    "{} ({})",
+                                    "{} ({}){}",
                                     d.required("path"),
-                                    d.get("n").expect("edge count").plain()
+                                    d.get("n").expect("edge count").plain(),
+                                    if d.get("lexical").is_some() {
+                                        " [lexical]"
+                                    } else {
+                                        ""
+                                    }
                                 )
                             })
                             .collect::<Vec<_>>();
