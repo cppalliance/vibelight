@@ -2,7 +2,10 @@
 //! come first. Keep private declarations and all supporting facts available
 //! for verification, then offer the automated leads.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+
+use anyhow::Result;
 
 use crate::root::TargetKind;
 use crate::stamp;
@@ -21,7 +24,7 @@ pub(super) fn render(
     order: &[ModId],
     entries: &[Entry],
     records: &[Node],
-) -> String {
+) -> Result<String> {
     let target = input.analysis_target;
     let krate = &target.run.krates[target.target];
     let mut out = format!(
@@ -144,7 +147,7 @@ pub(super) fn render(
     // apparent headings, so never infer navigation from rendered source.
     let mut sections = references(&mut out, records);
     let start = out.len();
-    leads(&mut out, records);
+    leads(&mut out, records)?;
     if out.len() > start {
         sections.push(("Automated leads", out[start..].lines().count()));
     }
@@ -160,7 +163,7 @@ pub(super) fn render(
     out.insert_str(guide_at, &guide);
     out.truncate(out.trim_end().len());
     out.push('\n');
-    out
+    Ok(out)
 }
 
 fn paths(out: &mut String, records: &[Node]) {
@@ -341,8 +344,9 @@ fn references(out: &mut String, records: &[Node]) -> Vec<(&'static str, usize)> 
     sections
 }
 
-fn leads(out: &mut String, records: &[Node]) {
+fn leads(out: &mut String, records: &[Node]) -> Result<()> {
     let mut first = true;
+    let mut quoted = BTreeMap::new();
     // Some detectors (including module-cycle) use several kinds of evidence.
     for group in records
         .chunk_by(|a, b| a.field("id") == b.field("id") && a.field("mode") == b.field("mode"))
@@ -355,13 +359,17 @@ fn leads(out: &mut String, records: &[Node]) {
             out.push_str("## Automated leads\n\nVerify each hypothesis against the contract and its callers.\n\n");
             first = false;
         }
-        let _ = writeln!(
-            out,
-            "### {} · {}\n",
-            code(r.required("id")),
-            r.required("mode")
-        );
-        let cycle = r.field("id") == Some("module-cycle");
+        let id = r.required("id");
+        let _ = writeln!(out, "### {} · {}\n", code(id), r.required("mode"));
+        for hint in super::rulebook::hints(id)? {
+            if let Some(previous) = quoted.get(hint.text) {
+                let _ = writeln!(out, "See the rulebook check under `{previous}` above.\n");
+            } else {
+                let _ = writeln!(out, "**Rust rulebook §{}:** {}\n", hint.section, hint.text);
+                quoted.insert(hint.text, id);
+            }
+        }
+        let cycle = id == "module-cycle";
         if cycle {
             out.push_str("Follow the counts in [Module dependencies](#module-dependencies), then check the example symbols in each module’s Evidence column.\n\n");
         }
@@ -386,6 +394,7 @@ fn leads(out: &mut String, records: &[Node]) {
         }
         fence(out, "text", &block);
     }
+    Ok(())
 }
 
 #[cfg(test)]

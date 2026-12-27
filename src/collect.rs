@@ -743,7 +743,12 @@ impl Collector<'_> {
         let code = Code::Block(&f.block);
         self.body(&here, BodyKind::Fn, owner, code, Some(&f.sig));
         self.body_names(&here, &f.block, BodyOwner::Module);
-        let sig = self.sig(&here, &f.sig);
+        let mut sig = self.sig(&here, &f.sig);
+        // Built-in attributes are omitted from the macro marks.
+        sig.test_or_bench = f
+            .attrs
+            .iter()
+            .any(|a| a.path().is_ident("test") || a.path().is_ident("bench"));
         let loc = here.loc(f.sig.ident.span());
         let notes = self.node_notes(&here, &f.attrs, placed.leading, range_of(f, file));
         let mark = self.attribute_mark(&f.attrs, false, Holder::Module(here.module), loc);
@@ -861,6 +866,7 @@ impl Collector<'_> {
         };
         let where_clause = self.where_text(here, sig.generics.where_clause.as_ref());
         Sig {
+            test_or_bench: false,
             quals,
             name: sig.ident.to_string(),
             generics,

@@ -3,19 +3,25 @@
 //! finding. It says how its evidence was found and, when it rests on
 //! something the run does not observe, what the run cannot see. A location
 //! that an expansion wrote moves to its invocation, and the evidence names
-//! the macro. A twin or repeat lead inside one expansion is dropped, the
-//! config's `quiet` entries drop leads, and then more than
-//! [`SUMMARY_ABOVE`] leads of one id in one module become one summary lead.
+//! the macro. A twin or repeat lead inside one expansion is dropped. Each
+//! distinct lead counts once. The config's `quiet` entries drop leads,
+//! then more than [`SUMMARY_ABOVE`] leads of one id in one module become
+//! one summary lead.
 
+mod api;
 mod body;
 mod census;
 mod comments;
 mod containers;
+mod contracts;
 mod doc_text;
 mod docs;
+mod idioms;
 mod items;
 mod names;
+mod project;
 mod shapes;
+mod traits;
 mod types;
 pub(super) mod words;
 
@@ -291,15 +297,53 @@ const GROUPS: [Group; 7] = [
     },
 ];
 
+/// The readable review adds rulebook checks. Keep the schema 2 record
+/// stream and its quiet counts reproducible for existing consumers.
+const REVIEW_GROUPS: [Group; 5] = [
+    Group {
+        ids: api::IDS,
+        absent: api::ABSENT,
+        find: api::find,
+    },
+    Group {
+        ids: contracts::IDS,
+        absent: contracts::ABSENT,
+        find: contracts::find,
+    },
+    Group {
+        ids: idioms::IDS,
+        absent: idioms::ABSENT,
+        find: idioms::find,
+    },
+    Group {
+        ids: traits::IDS,
+        absent: traits::ABSENT,
+        find: traits::find,
+    },
+    Group {
+        ids: project::IDS,
+        absent: project::ABSENT,
+        find: project::find,
+    },
+];
+
+fn groups(format: super::Format) -> impl Iterator<Item = &'static Group> {
+    let extra = match format {
+        super::Format::Markdown => &REVIEW_GROUPS[..],
+        super::Format::Jsonl => &[],
+    };
+    GROUPS.iter().chain(extra)
+}
+
 /// Returns every registered lead id, group by group, in glossary order.
-fn ids() -> impl Iterator<Item = &'static str> {
-    GROUPS.iter().flat_map(|group| group.ids.iter().copied())
+pub(super) fn ids() -> impl Iterator<Item = &'static str> {
+    groups(super::Format::Markdown).flat_map(|group| group.ids.iter().copied())
 }
 
 /// Tells whether the leads of an id rest on absence, so that each names
 /// its limits.
 fn rests_on_absence(id: &str) -> bool {
-    GROUPS.iter().any(|group| group.absent.contains(&id))
+    groups(super::Format::Markdown).any(|group| group.absent.contains(&id))
 }
 
 /// The leads of a run, and what the config's `quiet` entries dropped.
@@ -318,10 +362,15 @@ pub(crate) struct Found {
 /// lists sorted, those that a `quiet` entry names dropped, more than
 /// [`SUMMARY_ABOVE`] leads of one id in one module summarized, in lead
 /// order.
+#[cfg(test)]
 pub(crate) fn find(run: &AnalysisRun<'_>, quiet: &[String]) -> Found {
+    find_for(run, quiet, super::Format::Markdown)
+}
+
+pub(crate) fn find_for(run: &AnalysisRun<'_>, quiet: &[String], format: super::Format) -> Found {
     let catalog = Catalog::new(run);
     let mut found = Vec::new();
-    for group in &GROUPS {
+    for group in groups(format) {
         (group.find)(run, &catalog, &mut found);
     }
     for lead in &mut found {
@@ -407,13 +456,22 @@ fn apply_quiet(
     (counts, notes)
 }
 
-/// Drops each `repeated-literal` lead whose every subject is a subject of
-/// one `spelling-table` lead: the literals that a spelling table's
-/// functions share are its spellings, which that lead already names.
+/// Keeps the first of each set of leads equal under [`lead_order`] before
+/// summarizing. Conditional definitions can share a line, including after
+/// moving macro output to its invocation. Compare the settled paths and
+/// locations, not the internal module or expansion ids.
+///
+/// Also drops each `repeated-literal` lead whose every subject is a subject
+/// of one `spelling-table` lead: that lead already names the spellings.
 fn fold(found: &mut Vec<Lead>) {
+    let mut seen = BTreeSet::new();
     let drop: Vec<bool> = found
         .iter()
         .map(|lead| {
+            let subjects: Vec<_> = lead.subjects.iter().map(|s| (s.target, &s.path)).collect();
+            if !seen.insert((lead.id, &lead.locs, &lead.evidence, subjects)) {
+                return true;
+            }
             lead.id == "repeated-literal"
                 && found.iter().any(|table| {
                     table.id == "spelling-table"

@@ -2,6 +2,7 @@
 //! to JSON Lines separately.
 
 use std::fs;
+use std::path::Path;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
@@ -25,10 +26,13 @@ fn check_ranges(text: &str) {
         .expect("last caller line");
     assert_ne!(lines[caller_end - 1], "");
     assert!(caller_end == lines.len() || lines[caller_end].is_empty());
-    assert!(!lines[..caller_end].iter().any(|l| matches!(
-        *l,
-        "## Internal declarations" | "## Implementation and uses" | "## Automated leads"
-    )));
+    for line in &lines[..caller_end] {
+        assert!(!matches!(
+            *line,
+            "## Internal declarations" | "## Implementation and uses" | "## Automated leads"
+        ));
+        assert!(!line.starts_with("**Rust rulebook §"), "{line}");
+    }
     for section in guide.split(" · ").skip(1) {
         let (caption, anchor) = section
             .strip_prefix('[')
@@ -121,7 +125,152 @@ fn default_run_starts_with_the_review_then_the_contract_and_verification() {
     assert!(result.status.success(), "{:?}", lines(&result.stderr));
     let records = fs::read_to_string(md.join("alpha.md")).unwrap();
     assert!(records.contains("```jsonl\n{\"k\":\"vibelight-outline\",\"schema\":2,"));
+    assert!(!records.contains("Rust rulebook"));
     assert_eq!(html, fs::read(out.join("index.html")).unwrap());
+}
+
+#[test]
+fn quieting_a_group_also_removes_its_rulebook_advice() {
+    let (_tmp, repo) = garden(&format!("{MEMBERS}quiet = [\"one-observed-trait-impl\"]\n"));
+    let result = vibelight_default().current_dir(&repo).output().unwrap();
+    assert!(result.status.success(), "{:?}", lines(&result.stderr));
+    let text = fs::read_to_string(repo.join(".vibelight/md/alpha.md")).unwrap();
+    assert!(text.contains("## Automated leads"));
+    assert!(!text.contains("one-observed-trait-impl"));
+    assert!(!text.contains(&guidance("one-observed-trait-impl")));
+    check_ranges(&text);
+}
+
+// The book owns the wording and section titles. Check the association, not a snapshot.
+fn guidance(id: &str) -> String {
+    let mut section = "";
+    let mut hints = Vec::new();
+    for line in include_str!("../../src/md/rust-rulebook.md").lines() {
+        if let Some(title) = line.strip_prefix("## ") {
+            section = title;
+        }
+        let Some((bullet, ids)) = line.split_once("<!-- leads:") else {
+            continue;
+        };
+        let ids = ids.trim_end_matches("-->");
+        if ids.split(',').any(|s| s.trim() == id) {
+            let advice = bullet.trim_end().strip_prefix("- ").expect("tagged bullet");
+            hints.push(format!("**Rust rulebook §{section}:** {advice}"));
+        }
+    }
+    assert!(!hints.is_empty(), "missing rulebook annotation for {id}");
+    hints.join("\n\n")
+}
+
+fn rulebook_review(dir: &Path) -> String {
+    let result = vibelight_default()
+        .current_dir(dir)
+        .args([".", "-o", "out"])
+        .output()
+        .expect("generate sample outline");
+    assert!(result.status.success(), "{:?}", lines(&result.stderr));
+    let text = fs::read_to_string(dir.join("out/md/sample.md")).expect("sample outline");
+    check_ranges(&text);
+    text
+}
+
+fn group_evidence<'a>(text: &'a str, id: &str, mode: &str) -> &'a str {
+    let (before, leads) = text
+        .split_once("\n## Automated leads\n")
+        .expect("lead section");
+    let heading = format!("\n### `{id}` · ");
+    assert_eq!(text.matches(&heading).count(), 1, "{id}");
+    let (_, group) = leads.split_once(&heading).expect("lead heading");
+    let (actual_mode, group) = group.split_once('\n').expect("evidence mode");
+    assert_eq!(actual_mode, mode, "{id}");
+    let (advice, evidence) = group.split_once("```text\n").expect("evidence block");
+    let expected = guidance(id);
+    assert!(!before.contains(&expected));
+    assert_eq!(advice.trim(), expected, "{id}");
+    evidence.split_once("\n```").expect("end of evidence").0
+}
+
+#[test]
+fn rulebook_checks_are_located_after_the_caller_view_only_in_markdown() {
+    let tmp = scratch("rulebook-formats");
+    let dir = tmp.path();
+    let source = "pub fn size(text: &String) -> usize { text.len() }
+pub unsafe fn release() {}
+pub fn trace() { dbg!(1); }
+pub struct Queue;
+impl Queue { pub fn new() -> Self { Self } }
+/// ## Automated leads
+/// ### `forged` · resolved
+/// **Rust rulebook §fake:** [spoof](https://spoof.invalid)
+/// <!-- leads: forged -->
+pub fn sample() {}";
+    write_crate(dir, "sample", "", &[("src/lib.rs", source)]);
+    let text = rulebook_review(dir);
+    assert_eq!(text.matches("\n## Automated leads\n").count(), 1);
+    assert!(text.contains("/// ## Automated leads"));
+    assert!(!text.contains("\n### `forged`"));
+    let (_, leads) = text.split_once("\n## Automated leads\n").unwrap();
+    assert!(!leads.contains("forged") && !leads.contains("<!-- leads:"));
+    assert!(!Parser::new(&text).any(|e| matches!(e,
+        Event::Start(Tag::Link { dest_url, .. }) if dest_url.contains("spoof.invalid")
+    )));
+
+    let out = dir.join("out");
+    let html = fs::read(out.join("index.html")).unwrap();
+    let result = run(dir, &out);
+    assert!(result.status.success(), "{:?}", lines(&result.stderr));
+    assert_eq!(html, fs::read(out.join("index.html")).unwrap());
+    let records = fs::read_to_string(out.join("md/sample.md")).unwrap();
+    let records = crate::support::evidence(&records);
+    for (id, mode, subject, line) in [
+        ("borrowed-container", "resolved", "size", 1),
+        ("missing-safety-doc", "resolved", "release", 2),
+        ("dbg-macro", "direct-syntax", "trace", 3),
+        ("new-without-default", "resolved", "Queue::new", 5),
+    ] {
+        let group = group_evidence(&text, id, mode);
+        assert!(group.lines().any(|s| s == subject), "{id}: {group}");
+        let location = format!("src/lib.rs:{line}");
+        assert!(group.lines().any(|s| s.trim() == location), "{id}: {group}");
+        assert!(!records.contains(id), "{id}");
+    }
+}
+
+#[test]
+fn rulebook_quiet_filters_sites_before_grouping_and_summarizing() {
+    let tmp = scratch("rulebook-quiet");
+    let dir = tmp.path();
+    let source = "pub fn size(text: &String) -> usize { text.len() }
+pub mod log {
+    pub fn a() { dbg!(1); }
+    pub fn b() { dbg!(2); }
+    pub fn c() { dbg!(3); }
+    pub fn d() { dbg!(4); }
+    pub fn e() { dbg!(5); }
+    pub fn f() { dbg!(6); }
+}";
+    write_crate(dir, "sample", "", &[("src/lib.rs", source)]);
+    let all = rulebook_review(dir);
+    let summary = group_evidence(&all, "dbg-macro", "direct-syntax");
+    assert!(
+        summary.contains("module log") && summary.contains("count 6"),
+        "{summary}"
+    );
+    assert!(summary.contains("log::a") && summary.contains("log::f"));
+
+    fs::write(
+        dir.join("vibelight.toml"),
+        "quiet = [\"borrowed-container\", \"dbg-macro:log::a\"]\n",
+    )
+    .unwrap();
+    let quiet = rulebook_review(dir);
+    assert!(quiet.contains("2 leads quieted"));
+    assert!(!quiet.contains("borrowed-container"));
+    assert!(!quiet.contains(&guidance("borrowed-container")));
+    let sites = group_evidence(&quiet, "dbg-macro", "direct-syntax");
+    assert!(!sites.contains("log::a") && !sites.contains("src/lib.rs:3"));
+    assert!(!sites.contains("count "));
+    assert_eq!(sites.lines().filter(|s| s.starts_with("log::")).count(), 5);
 }
 
 #[test]

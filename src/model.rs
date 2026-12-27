@@ -337,6 +337,8 @@ pub(crate) enum Receiver {
 /// A function signature split at the places the long-line rule breaks.
 #[derive(Clone, Debug)]
 pub(crate) struct Sig {
+    /// A free function marked directly with `#[test]` or `#[bench]`.
+    pub(crate) test_or_bench: bool,
     /// Qualifiers in print order, such as `constexpr` or `extern "C"`.
     pub(crate) quals: Vec<String>,
     /// The name as written.

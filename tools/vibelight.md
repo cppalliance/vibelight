@@ -212,6 +212,8 @@ Before presenting the plan, check that complete + partial + blocked accounts for
 
 Consult individual entries when checking leads. Resolved paths, direct syntax and lexical matches support different claims. A summarized lead can cover several sites. Inspect those sites before generalizing. An unknown ID limits that lead alone.
 
+Schema 2 JSON Lines covers the first seven groups, through Comments. The remaining groups and the Rust rulebook advice appear in readable Markdown only. Treat each excerpt as a question to test against the evidence, especially before changing a public contract.
+
 <lead-glossary schema="2">
 
 #### Shapes and signatures
@@ -353,7 +355,7 @@ Consult individual entries when checking leads. Resolved paths, direct syntax an
   - Verify: list what users need from the module; if the root can re-export those items, make the module private and re-export them.
 - **hidden-non-exhaustive**: A `non_exhaustive` type or variant that is on no surface of the run; whether its package may be published is shown, and is never proof that it is.
   - Wrong when: a macro re-exports it or the crate plans to export it.
-  - Verify: check the public paths and how the package ships; if no outside crate can name it, the attribute only costs matches inside the crate.
+  - Verify: check whether outside callers can obtain and match the value even if they cannot name the type; the attribute does not restrict matches inside the defining crate.
 - **stringly-typed**: A `String` or `str` field or parameter named kind, type, mode, status, role, or state, outside wire types.
   - Wrong when: the set of values is open, such as names a user writes.
   - Verify: list the values the code compares against; if the set is closed, an enum fits.
@@ -528,6 +530,144 @@ Consult individual entries when checking leads. Resolved paths, direct syntax an
 - **papercut**: A body comment, or the raw doc of a node, with TODO, FIXME, HACK, hacky, for now, workaround, or work around outside its code spans.
   - Wrong when: the word belongs to the domain, such as a todo list, or the note records a workaround that a dependency still needs.
   - Verify: read the note and the code it marks; fix the papercut, or replace the note with the constraint that keeps it.
+
+#### API signatures (Markdown only)
+
+- **borrowed-container**: A free or inherent function on the public surface that takes `&String`, `&PathBuf`, or `&Vec<T>`; the public signature checks skip `extern` functions and functions observed as values.
+  - Wrong when: the function needs the container itself, such as to read its capacity.
+  - Verify: read how the function uses the argument; if it only needs a view, try `&str`, `&Path`, or `&[T]` with both owned and borrowed inputs.
+- **borrowed-option-getter**: A safe, synchronous public inherent method that takes only `&self` and returns `&Option<T>`.
+  - Wrong when: callers need a reference to the slot itself, such as to compare its address.
+  - Verify: read the callers; if they borrow only the value inside, return `Option<&T>` with `as_ref`.
+- **get-prefix**: A safe, synchronous public inherent method named `get_x` other than `get_mut` that takes only `&self` and returns a non-unit value; targets with a `getter-style-mix` lead are left out.
+  - Wrong when: the method performs a lookup or fetches a value on demand.
+  - Verify: read the body; if it only reads a property, check whether callers can use the property name alone.
+- **bool-flags**: A public free or inherent function that takes two or more `bool` parameters by value.
+  - Wrong when: the inputs are truth values in a logical operation and their order makes no difference.
+  - Verify: try swapping two arguments at a call site; if that silently changes the request, name the choices with fields or distinct types.
+- **opaque-iterator**: A public free or inherent function whose return type is `impl Trait` with a direct `Iterator`, `DoubleEndedIterator`, `ExactSizeIterator`, or `FusedIterator` bound.
+  - Wrong when: callers need only the promised operations and the implementation must remain free to change.
+  - Verify: check whether callers collect just to reverse, count, or store the iterator; expose a stronger bound or a named type only if the crate can promise it.
+- **as-owned**: A safe, synchronous public inherent method named `as_x` that takes only `&self` and returns `String`, `PathBuf`, or `Vec<T>`; ownership alone does not prove allocation.
+  - Wrong when: an established naming convention already tells callers the result is owned.
+  - Verify: check the conversion and how callers use it; if it copies data, use `to_x` for the copy or offer a borrowed view as `as_x`.
+- **erased-error**: A public free or inherent function with `anyhow::Error`, `eyre::Report`, `Box<dyn Error>`, `anyhow::Result<T>` or `eyre::Result<T>` in a parameter or return type, including inside other types.
+  - Wrong when: the caller only reports failures and takes the same action for all of them.
+  - Verify: look for downcasts and matches on error text; if callers need distinct recovery paths, give those failures typed cases.
+- **string-error**: A public free function or inherent method directly returns the standard `Result<T, String>`.
+  - Wrong when: the only consumer displays the failure and the text is the intended contract.
+  - Verify: check whether callers compare messages to decide how to recover.
+- **ffi-buffer**: A free function or inherent method using the C or C-unwind ABI directly takes or returns `String`, `Vec`, `PathBuf` or `&str`, including private callbacks.
+  - Wrong when: the signature is used only between Rust components built together.
+  - Verify: compare the foreign declaration and check how the buffer is represented and released.
+
+#### Contracts (Markdown only)
+
+- **missing-safety-doc**: An `unsafe fn` or `unsafe trait`, even an internal one, whose collected docs lack a Safety heading; the trait declaration owns the contract for its impls.
+  - Wrong when: generated or conditional docs provide the heading and state every obligation.
+  - Verify: compare the rendered docs with the unsafe operations; state what callers or implementors must guarantee under `# Safety`.
+- **missing-errors-doc**: A function on the public surface with docs beyond boilerplate but no Errors heading whose outer return resolves to an external `Result`, including through observed type aliases.
+  - Wrong when: the docs already explain every failure in context or link to a shared contract.
+  - Verify: follow each error and propagated failure; under `# Errors`, describe the triggers and any effects a caller must account for before retrying.
+- **ignored-doctest**: A Rust example marked `ignore` in public docs, excluding target-specific exceptions and examples marked `compile_fail`.
+  - Wrong when: the example depends on a platform or setup the doc test cannot compile against.
+  - Verify: compile the example as a doc test; if only execution needs special setup, replace `ignore` with `no_run`.
+- **doc-example-unwrap**: A visible `.unwrap()` call in a Rust example in public docs, excluding comments, literals, hidden setup lines and examples marked `should_panic` or `compile_fail`.
+  - Wrong when: the example uses a fixed input that guarantees success and makes that reason clear.
+  - Verify: try a plausible failing input; if a reader could copy a panic into normal use, show propagation or recovery.
+- **doc-html-link**: A link in public docs to an unversioned or stable HTML item page for `std`, `core`, or `alloc` on doc.rust-lang.org, without an anchor.
+  - Wrong when: the same text must link to the item outside rustdoc, such as in a shared README.
+  - Verify: try an intra-doc link to the reported Rust path and check that the rendered link reaches the same item.
+- **missing-panics-doc**: A documented public function, inherent method or trait default contains a direct `panic!` invocation without a Panics heading in the collected docs.
+  - Wrong when: the branch is unreachable from valid callers or a macro resolves differently in the actual build.
+  - Verify: trace one caller input or state to the invocation before documenting a panic condition.
+- **ffi-panic**: A free function or inherent method using the non-unwinding C ABI contains a direct `panic!` invocation.
+  - Wrong when: the panic is unreachable or caught before unwinding reaches the boundary.
+  - Verify: trace the failing path, including closures and the panic strategy of the shipped build.
+
+#### Idioms (Markdown only)
+
+- **unwrap-in-production**: A production function body whose tokens include `.unwrap(...)`, even in macro arguments; the match is lexical.
+  - Wrong when: the method has another meaning or a preceding check guarantees success.
+  - Verify: identify the receiver and trace failing inputs; if a caller can trigger a panic in normal use, handle or return the failure.
+- **expect-in-production**: A production function body whose tokens include `.expect(...)`, even in macro arguments; the match is lexical.
+  - Wrong when: the message names an invariant that every path to the call maintains.
+  - Verify: check the receiver and try to break the stated invariant; return a failure if ordinary input can break it.
+- **dbg-macro**: A production function body that invokes `dbg!` or `std::dbg!`.
+  - Wrong when: the program deliberately demonstrates or tests the macro's output.
+  - Verify: check what reaches standard error; remove leftover tracing while preserving evaluation of the argument.
+- **unfinished-macro**: A production function body that invokes `todo!` or `unimplemented!`, including the `std` and `core` spellings.
+  - Wrong when: the branch is an intentional placeholder in a prototype that callers cannot reach.
+  - Verify: trace a supported request to the branch; implement it or report the unsupported case before the panic.
+- **clone-in-loop**: A direct `clone` inside a loop on a `String`, `PathBuf`, `OsString`, or `Vec` parameter or field reached through `self`.
+  - Wrong when: each iteration needs an independently owned value, such as a buffer sent to a worker.
+  - Verify: follow each copy to its last use; borrow the original or move a reusable copy outside the loop when lifetimes permit.
+- **clone-getter**: An inherent method named `x` or `get_x` that takes only `&self` and returns the field's `String`, `PathBuf`, `OsString`, or `Vec` by cloning `self.x` alone.
+  - Wrong when: callers need a snapshot that outlives a borrow of the owner.
+  - Verify: read how callers use the copy; if they only inspect it, return a borrowed view and let callers that need ownership make the copy.
+- **cloned-copy-items**: A chain starting with `iter().cloned()` on a parameter or `self` field holding a slice or `Vec` of primitive items other than `str`, including through a reference.
+  - Wrong when: the code must also work with items that implement `Clone` but not `Copy` in another build.
+  - Verify: check the item type in each build; if it always implements `Copy`, `copied()` makes that requirement explicit.
+- **collect-then-len**: A method chain from a parameter or `self` field in which `len` immediately follows `collect`.
+  - Wrong when: collection changes the count, such as a set that drops duplicate keys.
+  - Verify: compare the length with the iterator's count on repeated inputs; use `count()` if collection preserves every item and has no other required effect.
+- **blocking-in-async**: An `async fn` with a direct call to a known blocking operation such as `std::thread::sleep`, `std::fs::read`, or `reqwest::blocking::get`; a call to `spawn_blocking`, `block_in_place`, `std::thread::spawn`, or `std::thread::scope` anywhere in the body suppresses the lead.
+  - Wrong when: the call runs in a closure that another helper sends to a dedicated worker.
+  - Verify: trace which thread runs the call; if it can stall the executor, use an async operation or move the blocking work to a worker.
+- **unbounded-channel**: A production body that calls `std::sync::mpsc::channel`, `tokio::sync::mpsc::unbounded_channel`, or `crossbeam_channel::unbounded`.
+  - Wrong when: the protocol already limits the number and size of outstanding messages.
+  - Verify: stall the receiver and trace each sender; if queued data can grow without bound, choose a capacity and specify what senders do when the queue fills.
+- **transmute-call**: A production body that calls `transmute` or `transmute_copy` from `std::mem` or `core::mem`.
+  - Wrong when: a required representation change has a documented safety proof and a safe conversion cannot express it.
+  - Verify: check layout, valid values, lifetimes, and ownership in both types; use a safe conversion where possible and document every remaining obligation.
+
+#### Traits (Markdown only)
+
+- **explicit-into**: An explicit standard `Into` or `TryInto` impl whose destination mentions neither a generic parameter nor `Self`.
+  - Wrong when: Rust's coherence rules prevent the destination from implementing the corresponding conversion.
+  - Verify: try `From` or `TryFrom` on the destination and compile existing calls; the blanket impl should supply the original conversion.
+- **parse-str-without-from-str**: A public inherent `parse_str(&str) -> Result<Self, E>` on a non-generic type, with no visible borrow in the result and no observed standard `FromStr` impl or `FromStr` or `EnumString` derive.
+  - Wrong when: the function parses just one of several formats and callers must choose the format explicitly.
+  - Verify: check generated impls and compare the accepted formats; if one is the standard spelling, let `FromStr` and `parse_str` share the parser and error type.
+- **new-without-default**: A public inherent `new() -> Self` with no function generics or `where` clause, safe and synchronous, on a type with no observed standard `Default` impl or derive.
+  - Wrong when: construction has effects that callers should request explicitly, such as registering a resource.
+  - Verify: check generated impls and what `new` does; if it builds a sensible default, have `Default::default` call it.
+- **public-try-from-field**: A public non-generic tuple struct with one `pub` field of type `T` and a `TryFrom<T>` impl; `non_exhaustive` blocks external construction but leaves the field writable.
+  - Wrong when: every field value is valid and the conversion checks a separate policy.
+  - Verify: take an input that `try_from` rejects and try direct construction and assignment; if either breaks the type's invariant, make the field private and check every write.
+- **exhaustive-error-enum**: A public enum with a standard `Error` impl or `thiserror::Error` derive and no observed `#[non_exhaustive]`.
+  - Wrong when: the crate promises a closed set of failures that callers can match exhaustively.
+  - Verify: try adding a variant against downstream matches; if the set must grow, account for the breaking change of adding `#[non_exhaustive]` to a published enum.
+- **unmarked-builder-setter**: A public inherent method other than `build` that takes `self` by value and at least one argument and returns `Self` on a type named with the suffix `Builder` that has a public `build` method with an explicit return type; neither the method nor the type has `#[must_use]`.
+  - Wrong when: the method performs a useful effect even if the caller discards the returned builder.
+  - Verify: try discarding the result; if that loses the requested change, mark the method or builder `#[must_use]` and check that the compiler warns.
+
+#### Project (Markdown only)
+
+- **package-name-affix**: A Cargo package name starts with `rust-` or ends with `-rs`.
+  - Wrong when: the name distinguishes implementations or is already published.
+  - Verify: check the existing package identity and downstream manifests before suggesting a rename.
+- **feature-prefix**: An explicit Cargo feature has a `use-` or `with-` prefix.
+  - Wrong when: it preserves a published name or distinguishes two capabilities.
+  - Verify: check the feature graph and downstream uses before shortening it.
+- **no-std-feature**: The package explicitly declares a `no_std` feature.
+  - Wrong when: it is a compatibility alias that removes nothing.
+  - Verify: combine it with default features and check whether another consumer loses functionality.
+- **superseded-dependency**: A dependency names `lazy_static`, `static_assertions`, `error-chain`, `failure`, `err-derive`, `structopt`, `serde_yaml` or `memmap`, including under an alias.
+  - Wrong when: a replacement lacks a needed feature or raises the minimum compiler version.
+  - Verify: compare the actual imports, exposed types and migration costs.
+- **common-test-root**: Manifest discovery lists `tests/common.rs` as a candidate integration test target.
+  - Wrong when: it runs its own tests.
+  - Verify: check the target list and the tests it runs before moving shared helpers.
+- **root-lint-group**: The crate root denies or forbids warnings or enables the whole Clippy restriction or nursery group.
+  - Wrong when: a conditional attribute restricts enforcement to a deliberate build configuration.
+  - Verify: check the active configuration and how consumers build with a newer toolchain.
+- **mutable-static**: A Rust item defines `static mut` outside a foreign block.
+  - Wrong when: an ABI requires this representation and an audited boundary protects every access.
+  - Verify: inspect references, concurrent accesses and initialization before choosing a replacement.
+- **catch-all-module**: A module outside recognized test support is named `utils`, `helpers`, `common` or `misc`.
+  - Wrong when: the name denotes a specific domain or external contract.
+  - Verify: group the exports by their actual users and check public paths before moving any item.
 
 </lead-glossary>
 

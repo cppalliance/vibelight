@@ -334,7 +334,7 @@ fn analyze(
             anyhow!("internal error: the analysis of the run breaks an invariant: {why}")
         })?;
     }
-    let found = leads::find(&run, &plan.quiet);
+    let found = leads::find_for(&run, &plan.quiet, format);
     let leads = found.leads;
     if cfg!(debug_assertions) {
         leads::validate(&leads, &run).map_err(|why| {

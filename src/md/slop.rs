@@ -11,6 +11,7 @@ mod items;
 pub(crate) mod lists;
 mod markdown;
 mod prose;
+mod rulebook;
 mod split;
 mod wire;
 
@@ -352,8 +353,8 @@ pub(crate) struct Doc<'d> {
 /// Renders one target's markdown outline, with `stamp` on its first line.
 ///
 /// # Errors
-/// Returns an internal error when a record cannot be written as JSON, or
-/// when the modules record finds no line count that its ranges agree with.
+/// Returns an internal error for invalid embedded rulebook annotations,
+/// a record that cannot be written as JSON or inconsistent module ranges.
 pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
     let target = input.analysis_target;
     let mut outline = Outline {
@@ -380,7 +381,7 @@ pub(crate) fn render(input: &RenderInput<'_>) -> Result<String> {
     let mut entries = outline.entries;
     entries.sort_by(|a, b| (rank[a.module].cmp(&rank[b.module])).then_with(|| a.rank.cmp(&b.rank)));
     if input.format == super::Format::Markdown {
-        return Ok(markdown::render(input, &order, &entries, &records));
+        return markdown::render(input, &order, &entries, &records);
     }
     let target_name = match input.target_kind {
         TargetKind::Lib => "lib",

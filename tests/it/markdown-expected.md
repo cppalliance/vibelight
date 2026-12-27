@@ -4,7 +4,7 @@
 
 Source root `../../crates/alpha` · directory `crates/alpha`
 
-Caller view: lines 1 to 89. Table links use outline lines. Access describes the module. Rust margins show source lines. Shapes include private fields. · [External references 103–110](#external-references) · [Automated leads 112–165](#automated-leads)
+Caller view: lines 1 to 89. Table links use outline lines. Access describes the module. Rust margins show source lines. Shapes include private fields. · [External references 103–110](#external-references) · [Automated leads 112–171](#automated-leads)
 
 | Module | Access | API | Internal | Evidence |
 | --- | --- | --- | --- | --- |
@@ -80,6 +80,8 @@ Verify each hypothesis against the contract and its callers.
 
 ### `one-observed-trait-impl` · resolved
 
+**Rust rulebook §6. API design and semver:** Before replacing a trait with its only observed implementation, check whether downstream crates implement it or callers rely on the smaller interface.
+
 ```text
 Reads, ::facade::Panel
   one impl in the run: `impl alpha::Reads for Panel`
@@ -88,6 +90,8 @@ Reads, ::facade::Panel
 ```
 
 ### `no-observed-name-use` · lexical
+
+**Rust rulebook §7. Modules, files, and visibility:** Check macro expansions and generated code before treating a name as unused. For public items, check consumers outside the scanned workspace too.
 
 ```text
 Meter::gauge
@@ -109,6 +113,8 @@ Meter::vendored
 ```
 
 ### `no-observed-field-read` · lexical
+
+**Rust rulebook §4. Ownership and borrowing:** Check what a field keeps alive before removing it. A guard can hold a lock until drop, and `PhantomData` can tie a handle to its owner's lifetime without a read.
 
 ```text
 Meter::gauge

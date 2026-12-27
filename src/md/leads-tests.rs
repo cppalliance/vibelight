@@ -149,6 +149,56 @@ fn only_a_module_subject_moves_from_its_home_to_its_parent() {
 }
 
 #[test]
+fn same_line_cfg_definitions_produce_one_jsonl_lead_per_subject() {
+    let source = "#[cfg(windows)] pub fn a(x: Option<bool>) {} pub fn b(x: Option<bool>) {} \
+                  #[cfg(not(windows))] pub fn a(x: Option<bool>) {}";
+    let fx = fixture(&[MANIFEST, ("src/lib.rs", source)]);
+    let run = run(&fx);
+    let found = leads::find_for(&run, &[], crate::md::Format::Jsonl);
+    leads::validate(&found.leads, &run).unwrap();
+    let flags: Vec<_> = found
+        .leads
+        .iter()
+        .filter(|l| l.id == "option-as-flag")
+        .map(|l| shown(&run, l))
+        .collect();
+    assert_eq!(flags, ["a", "b"]);
+}
+
+#[test]
+fn same_line_cfg_leads_count_once_but_keep_distinct_sites_and_evidence() {
+    let source = "\
+        #[cfg(windows)] pub fn a(x: Option<bool>) {} #[cfg(not(windows))] pub fn a(x: Option<bool>) {}\n\
+        #[cfg(windows)] pub fn b(x: Option<bool>) {}\n\
+        #[cfg(not(windows))] pub fn b(x: Option<bool>) {}\n\
+        #[cfg(windows)] pub fn c(x: Option<bool>) {} #[cfg(not(windows))] pub fn c(y: Option<bool>) {}\n";
+    let fx = fixture(&[MANIFEST, ("src/lib.rs", source)]);
+    let run = run(&fx);
+    for format in [crate::md::Format::Markdown, crate::md::Format::Jsonl] {
+        let found = leads::find_for(&run, &[], format);
+        leads::validate(&found.leads, &run).unwrap();
+        let flags: Vec<_> = found
+            .leads
+            .iter()
+            .filter(|l| l.id == "option-as-flag")
+            .map(|l| (l.locs[0].line, l.evidence.as_str()))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                (1, "`x: Option<bool>`"),
+                (2, "`x: Option<bool>`"),
+                (3, "`x: Option<bool>`"),
+                (4, "`x: Option<bool>`"),
+                (4, "`y: Option<bool>`"),
+            ]
+        );
+        let quiet = leads::find_for(&run, &["option-as-flag".into()], format);
+        assert_eq!(quiet.quieted, [5]);
+    }
+}
+
+#[test]
 fn more_than_five_leads_of_one_id_in_one_module_become_one_summary() {
     let flags = |n: usize| {
         let fields = (0..n).map(|i| format!("pub flag_{i}: Option<bool>"));
@@ -350,8 +400,23 @@ fn the_glossary_in_the_lens_gives_every_registered_id_one_bullet_in_order() {
     assert!(at("<slop-lens>") < open && close < at("</slop-lens>"));
     let body = &lines[open + 1..close];
     assert_eq!(glossary_ids(body), Ok(leads::ids().collect::<Vec<_>>()));
-    let headings = body.iter().filter(|line| line.starts_with("#### ")).count();
-    assert_eq!(headings, 7, "one heading per detector group");
+    let headings: Vec<_> = body
+        .iter()
+        .filter(|line| line.starts_with("#### "))
+        .collect();
+    assert_eq!(
+        headings.len(),
+        leads::groups(crate::md::Format::Markdown).count()
+    );
+    let shared = leads::groups(crate::md::Format::Jsonl).count();
+    assert_eq!(shared, 7, "schema 2 detector groups");
+    for (i, heading) in headings.iter().enumerate() {
+        assert_eq!(
+            heading.ends_with("(Markdown only)"),
+            i >= shared,
+            "{heading}"
+        );
+    }
     let entry = [
         "",
         "#### Shapes",

@@ -42,7 +42,7 @@ pub(crate) struct Feature {
     pub(crate) name: String,
     enables: Vec<String>,
     /// True for the feature Cargo makes for an optional dependency.
-    implicit: bool,
+    pub(crate) implicit: bool,
 }
 
 /// One dependency entry, keyed by its name, kind, and target table.

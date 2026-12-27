@@ -3,15 +3,74 @@
 //! its compared types, and the impl facts that several detectors share.
 
 use crate::analysis::{AnalysisRun, ItemId, ItemRef, PathKind};
+use crate::macros;
 use crate::md::leads::Lead;
-use crate::md::leads::types::{Tok, Ty, identity, item_name};
+use crate::md::leads::types::{Tok, Ty, identity, item_name, leaf};
 use crate::md::leads::words::{bound_name, split_param};
 use crate::model::{
-    Crate, DeclId, DeclKind, ItemKind, Loc, MemberKind, Meta, ModId, Receiver, Shape, Sig,
+    Crate, DeclId, DeclKind, ItemKind, Loc, MemberKind, Meta, ModId, Module, Receiver, Shape, Sig,
     ValueRef, VariantFields, Vis,
 };
 use crate::model_body::{BodyFacts, Role, Root, Single};
+use crate::test_support::is_test_support;
 use crate::typerefs::strip_raw;
+
+/// An impl uses the imports and cfgs of the module where it was written,
+/// which can differ from its type's home.
+pub(super) fn written_in(run: &AnalysisRun<'_>, item: ItemId) -> ModId {
+    match item.item {
+        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => {
+            run.krates[item.target].impls[i].module
+        }
+        _ => run.home(item),
+    }
+}
+
+pub(super) fn imported<'a>(module: &'a Module, name: &str) -> Option<&'a [String]> {
+    module
+        .uses
+        .iter()
+        .find(|u| u.name.as_deref() == Some(name))
+        .map(|u| u.path.as_slice())
+}
+
+/// Review-only checks skip test support on either the item or its owner,
+/// plus standalone tests and benchmarks that remain in the outline.
+pub(super) fn is_test_code(run: &AnalysisRun<'_>, item: ItemId) -> bool {
+    let krate = &run.krates[item.target];
+    let module = &krate.modules[written_in(run, item)];
+    let owner = match item.item {
+        ItemRef::Inherent(i, _) | ItemRef::TraitImpl(i, _) => run.attached[item.target][i],
+        ItemRef::Decl(d) | ItemRef::Own(d, _) | ItemRef::Variant(d, _) => Some(d),
+        _ => None,
+    };
+    if module.test_support
+        || owner.is_some_and(|d| krate.decls[d].test_support)
+        || run.meta(item).is_some_and(|m| is_test_support(&m.cfgs))
+    {
+        return true;
+    }
+    let ItemRef::Value(at) = item.item else {
+        return false;
+    };
+    let value = &module.items[at.item];
+    let ItemKind::Fn(sig) = &value.kind else {
+        return false;
+    };
+    sig.test_or_bench
+        || value
+            .meta
+            .marks
+            .iter()
+            .filter_map(|m| macros::mark_parts(m))
+            .flat_map(|(_, names)| names)
+            .any(|name| {
+                let path = imported(module, name)
+                    .and_then(|path| path.last())
+                    .map_or(name, String::as_str);
+                matches!(leaf(path), "test" | "bench" | "rstest")
+            })
+}
 
 /// One field: of a struct or union, or of an enum's variant.
 pub(crate) struct Field<'a> {

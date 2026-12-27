@@ -38,6 +38,47 @@ fn sections(text: &str) -> (&str, &str, &str) {
 }
 
 #[test]
+fn a_shared_rule_is_quoted_at_the_first_visible_group_in_each_outline() {
+    let records = ["same-signature", "body-clone"].map(|id| {
+        let mut lead = slop::Obj::new("lead");
+        lead.str("id", id)
+            .str("mode", "direct-syntax")
+            .str("subjects", "parse, read")
+            .str("evidence", "shared behavior");
+        lead.build()
+    });
+    let mut both = String::new();
+    super::leads(&mut both, &records).expect("both groups");
+    assert_eq!(both.matches("**Rust rulebook").count(), 1);
+    assert!(both.contains("under `same-signature` above"));
+
+    let mut second = String::new();
+    super::leads(&mut second, &records[1..]).expect("first group quieted");
+    assert_eq!(second.matches("**Rust rulebook").count(), 1);
+    assert!(!second.contains("same-signature"));
+}
+
+#[test]
+fn repeated_leads_share_one_rulebook_hint_after_the_caller_view() {
+    let text = review(&[(
+        "src/lib.rs",
+        "pub fn rotate(x: u32, y: u32, z: u32) {}\npub fn resize(w: u32, h: u32, d: u32) {}\n",
+    )]);
+    let (before, leads) = text.split_once("## Automated leads").expect("leads");
+    assert!(!before.contains("Rust rulebook"));
+    let group = leads
+        .split_once("### `same-type-params` · direct-syntax")
+        .expect("parameter group")
+        .1
+        .split("\n### ")
+        .next()
+        .expect("group body");
+    assert_eq!(group.matches("Rust rulebook").count(), 1);
+    assert!(group.contains("rotate") && group.contains("resize"));
+    assert!(!leads.contains("<!-- leads:"));
+}
+
+#[test]
 fn trait_obligations_and_constant_formulas_are_visible_before_evidence() {
     let text = review(&[(
         "src/lib.rs",
@@ -286,7 +327,8 @@ fn cycles_keep_their_actual_evidence_mode() {
     super::leads(
         &mut text,
         &[cycle("resolved", "alpha"), cycle("lexical", "beta")],
-    );
+    )
+    .expect("cycle guidance");
     let (resolved, lexical) = text.split_once("### `module-cycle` · lexical").unwrap();
     assert!(resolved.contains("### `module-cycle` · resolved"));
     assert!(resolved.contains("alpha") && !resolved.contains("beta"));

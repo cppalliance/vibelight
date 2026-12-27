@@ -260,9 +260,23 @@ Each populated table cell gives the first and last physical lines of one module�
    In a trait, `fn read();` requires an implementation and `fn flush() { ... }` supplies one. An associated constant with `= ...` has a default even when the expression is too complex to show. Constants show short literals, paths and simple formulas up to 100 characters. Read them as expressions, not evaluated values.
 3. **Internal declarations** keeps internal types, functions and their comments. **Implementation and uses** gives the available evidence for both public and internal items. A size such as `3/40` means three statements and forty tokens. The following operations are observations from the body. The body itself stays out of the report. **Direct callers** covers resolved calls by path. **Used as value by** identifies bodies that pass, store or return a function as a value. Check those sites before changing its signature. A value use does not prove invocation. Method syntax, indirect calls and callers outside the run may be missing.
 4. **Module dependencies**, **External references**, **Path spellings** and **Wire keys** appear when applicable. Dependency counts refer to distinct items. Open the using module’s **Evidence** cell for one example per outgoing dependency. Each `→` names a symbol and gives its definition site when available. VibeLight prefers a resolved use. In both the summary and the example, `[lexical]` marks an edge supported only by qualified path matches. A single resolved use clears the marker for the edge, even if other items matched only by spelling. Verify the call or reference in source. A spelling lists its observed uses and locations.
-5. **Automated leads** groups hypotheses by detector and evidence mode. Check each one against the contract, the source and the limits printed with it. The [companion prompt](tools/vibelight.md) contains the detector glossary.
+5. **Automated leads** groups hypotheses by detector and evidence mode. Each group quotes the [Rust rulebook](src/md/rust-rulebook.md) above its evidence or points to the first group that quoted the same advice. Check whether the advice fits the contract, the source and the limits printed with the lead. The [companion prompt](tools/vibelight.md) contains the detector glossary.
+
+Readable Markdown adds five groups to the checks shared with JSON Lines: API signatures, documentation contracts, body idioms, traits and project settings. For example, a public function taking `&String` can trigger `borrowed-container`. The reviewer checks whether the function needs the container's capacity or whether it could accept a slice. Package-level checks appear once, in the library outline when one exists, otherwise in the package's first target. Manifest evidence names the entry; source lines refer to Rust files.
 
 The marker `<!-- vibelight-markdown version="1" glossary="2" -->` identifies the layout and lead glossary. Rustdoc headings become labels within quotations. Examples and complex markup can remain literal comments to keep source text separate from the report’s own Markdown.
+
+#### Editing the Rust rulebook
+
+Edit [src/md/rust-rulebook.md](src/md/rust-rulebook.md) directly. VibeLight embeds this file at compile time. To associate advice with an existing detector, end a single-line, top-level bullet under a `##` heading with a comment naming one or more lead IDs:
+
+```md
+- Give getters no `get_` prefix. <!-- leads: getter-style-mix -->
+```
+
+Separate IDs with commas. Choose advice that makes sense on its own for the whole group. The outline quotes tagged bullets in book order with their section titles. Suppression with `quiet` happens before advice selection. Only visible groups can trigger a quote. Editing the book changes the advice; a new detection condition also needs a Rust detector, tests and a glossary entry.
+
+Run `cargo test rulebook_coverage -- --nocapture` to audit the associations by section. The test checks that every detector has guidance and every annotation names registered detectors. Coverage counts detector IDs, not the proportion of the book that can be checked automatically.
 
 ### JSON Lines records
 
