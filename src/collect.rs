@@ -689,6 +689,7 @@ impl Collector<'_> {
                     access: None,
                 },
                 loc,
+                has_default: false,
                 self_fields: Vec::new(),
             });
         }
@@ -1616,6 +1617,7 @@ impl Collector<'_> {
                 access: None,
             },
             loc: parts.loc,
+            has_default: false,
             self_fields: Vec::new(),
         }
     }
@@ -1723,6 +1725,7 @@ impl Collector<'_> {
                         kind: MemberKind::Mark(text),
                         meta: Meta::default(),
                         loc,
+                        has_default: false,
                         self_fields: Vec::new(),
                     })
                 }
@@ -1746,7 +1749,15 @@ impl Collector<'_> {
                     ))
                 }
             };
-            members.extend(member);
+            if let Some(mut member) = member {
+                member.has_default = match item {
+                    TraitItem::Fn(f) => f.default.is_some(),
+                    TraitItem::Const(c) => c.default.is_some(),
+                    TraitItem::Type(t) => t.default.is_some(),
+                    _ => false,
+                };
+                members.push(member);
+            }
         }
         let dangling = self.notes(here, &[], dangling);
         (members, dangling)
@@ -1761,6 +1772,7 @@ impl Collector<'_> {
             kind: MemberKind::Unsupported(kind.to_owned()),
             meta: Meta::default(),
             loc,
+            has_default: false,
             self_fields: Vec::new(),
         }
     }
@@ -1898,6 +1910,7 @@ impl Collector<'_> {
                 access: None,
             },
             loc,
+            has_default: false,
             self_fields,
         })
     }

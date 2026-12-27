@@ -383,6 +383,9 @@ pub(crate) struct Member {
     pub(crate) kind: MemberKind,
     pub(crate) meta: Meta,
     pub(crate) loc: Loc,
+    /// A trait declaration supplies this item. Track it on the declaration,
+    /// since two cfg alternatives can have the same name and source line.
+    pub(crate) has_default: bool,
     /// For a method of an inherent impl, the fields its body reaches
     /// through `self`, sorted, each once, which the detectors group.
     pub(crate) self_fields: Vec<String>,

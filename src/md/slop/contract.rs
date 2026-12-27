@@ -170,6 +170,12 @@ fn declaration(out: &mut String, entry: &Entry, api: bool) -> String {
     if let Some(value) = r.field("value") {
         let _ = write!(line, " = {value}");
     }
+    match (r.field("trait_role"), kind) {
+        (Some("provided"), "fn") => line.push_str(" { ... }"),
+        (Some("provided"), "const") if r.field("value").is_none() => line.push_str(" = ...;"),
+        (Some(_), _) => line.push(';'),
+        _ => {}
+    }
     let mut notes = Vec::new();
     if kind == "field" {
         if let Some((_, index)) = r.required("path").rsplit_once("::") {
@@ -194,6 +200,7 @@ fn declaration(out: &mut String, entry: &Entry, api: bool) -> String {
                     | "attrs"
                     | "derives"
                     | "impl"
+                    | "trait_role"
                     | "value"
             )
         {

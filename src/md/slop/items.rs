@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use syn::{Expr, UnOp};
+use syn::{BinOp, Expr, Lit, UnOp};
 
 use crate::access::{Access, ImplAccess};
 use crate::analysis::{ItemId, ItemRef};
@@ -42,6 +42,21 @@ struct Place<'m> {
 }
 
 impl Place<'_> {
+    /// Keep outline notation out of schema 2 and implementation signatures.
+    fn trait_role(&self, outline: &Outline<'_>) -> Option<&'static str> {
+        let ItemRef::Own(d, k) = self.item else {
+            return None;
+        };
+        let decl = &outline.krate().decls[d];
+        (outline.format == crate::md::Format::Markdown && decl.kind == DeclKind::Trait).then_some(
+            if decl.members[k].has_default {
+                "provided"
+            } else {
+                "required"
+            },
+        )
+    }
+
     /// Returns whether the node is test support: its owner is, or its own
     /// `cfg`s make it so.
     fn support(&self) -> bool {
@@ -551,6 +566,7 @@ fn member_record(outline: &mut Outline<'_>, place: &Place<'_>, member: &Member, 
             let mut obj = Obj::new("alias");
             obj.str("path", &place.path)
                 .str("rust", member_head(&member.kind, &member.name, meta, refs))
+                .opt_str("trait_role", place.trait_role(outline))
                 .loc("loc", &outline.own(place.loc))
                 .opt_str("impl", place.impl_header)
                 .opt_strs("cfgs", meta.cfgs.iter().map(String::as_str))
@@ -670,6 +686,7 @@ fn push_fn(outline: &mut Outline<'_>, place: &Place<'_>, sig: &Sig) {
     let mut obj = Obj::new("fn");
     obj.str("path", &place.path)
         .str("sig", sig_text(sig, &meta.vis, &krate.refs))
+        .opt_str("trait_role", place.trait_role(outline))
         .loc("loc", &outline.own(place.loc))
         .opt_str("eff", facts.eff(place.item))
         .opt_str("via", place.via(outline))
@@ -714,9 +731,11 @@ fn push_value(
     let (crates, tests) = facts.observed(place.item);
     let (body, _, comments) = facts.body(place.item);
     let mut obj = Obj::new(if is_static { "static" } else { "const" });
+    let formulas = !is_static && outline.format == crate::md::Format::Markdown;
     obj.str("path", &place.path)
         .str("rust", head)
-        .opt_str("value", value.and_then(literal))
+        .opt_str("trait_role", place.trait_role(outline))
+        .opt_str("value", value.and_then(|v| initializer(v, formulas)))
         .loc("loc", &outline.own(place.loc))
         .opt_str("eff", facts.eff(place.item))
         .opt_str("via", place.via(outline))
@@ -1074,9 +1093,39 @@ fn reexport(text: &Text, meta: &Meta, refs: &[TypeRef]) -> String {
     out
 }
 
-/// Returns an initializer when it is one literal, signed or not, and short
-/// enough to show.
-fn literal(value: &str) -> Option<&str> {
+/// Show short arithmetic as written, without evaluating it or exposing calls,
+/// blocks, macros or expressions inside generic arguments.
+fn initializer(value: &str, formulas: bool) -> Option<&str> {
+    fn simple(expr: &Expr) -> bool {
+        match expr {
+            Expr::Lit(l) => matches!(l.lit, Lit::Int(_) | Lit::Float(_)),
+            Expr::Path(p) => {
+                p.qself.is_none() && p.path.segments.iter().all(|s| s.arguments.is_empty())
+            }
+            Expr::Paren(p) => simple(&p.expr),
+            Expr::Unary(u) => matches!(u.op, UnOp::Neg(_) | UnOp::Not(_)) && simple(&u.expr),
+            Expr::Binary(b) => {
+                matches!(
+                    b.op,
+                    BinOp::Add(_)
+                        | BinOp::Sub(_)
+                        | BinOp::Mul(_)
+                        | BinOp::Div(_)
+                        | BinOp::Rem(_)
+                        | BinOp::Shl(_)
+                        | BinOp::Shr(_)
+                        | BinOp::BitAnd(_)
+                        | BinOp::BitOr(_)
+                        | BinOp::BitXor(_)
+                ) && simple(&b.left)
+                    && simple(&b.right)
+            }
+            _ => false,
+        }
+    }
+    if value.chars().count() > VALUE_WIDTH {
+        return None;
+    }
     let expr: Expr = syn::parse_str(value).ok()?;
     let lit = match &expr {
         Expr::Lit(_) => true,
@@ -1085,7 +1134,7 @@ fn literal(value: &str) -> Option<&str> {
         }
         _ => false,
     };
-    (lit && value.chars().count() <= VALUE_WIDTH).then_some(value)
+    (lit || (formulas && simple(&expr))).then_some(value)
 }
 
 #[cfg(test)]
@@ -1103,12 +1152,29 @@ mod tests {
     #[test]
     fn only_a_short_literal_initializer_shows() {
         for &(label, input, expected) in LITERAL_CASES {
-            assert_eq!(literal(input), expected, "{label}");
+            assert_eq!(initializer(input, false), expected, "{label}");
         }
         assert_eq!(
-            literal(&format!("\"{}\"", "x".repeat(200))),
+            initializer(&format!("\"{}\"", "x".repeat(200)), false),
             None,
             "over-width"
         );
+    }
+
+    #[test]
+    fn formulas_stop_at_code_even_inside_a_path() {
+        for input in ["1 << 3", "crate::LIMIT", "!(MASK | 3)"] {
+            assert_eq!(initializer(input, true), Some(input));
+        }
+        for input in [
+            "f()",
+            "1 + f()",
+            "{ 4 }",
+            "m!()",
+            "A::<{ f() }>::N",
+            &"1".repeat(101),
+        ] {
+            assert_eq!(initializer(input, true), None, "{input}");
+        }
     }
 }

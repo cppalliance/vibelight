@@ -38,6 +38,44 @@ fn sections(text: &str) -> (&str, &str, &str) {
 }
 
 #[test]
+fn trait_obligations_and_constant_formulas_are_visible_before_evidence() {
+    let text = review(&[(
+        "src/lib.rs",
+        r"
+pub const MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const SHIFT: usize = (MAX_BYTES >> 1) + 2;
+pub const HIDDEN: usize = compute(3);
+pub trait Sink {
+    type Failure;
+    const REQUIRED: usize;
+    const LIMIT: usize = MAX_BYTES;
+    const CHOSEN: usize = compute(4);
+    fn send(&mut self, data: &[u8]) -> Result<(), Self::Failure>;
+    fn flush(&mut self) -> Result<(), Self::Failure> { Ok(()) }
+    #[cfg(a)] fn check() {} #[cfg(not(a))] fn check();
+}
+fn compute(n: usize) -> usize { n }
+",
+    )]);
+    let (api, _, _) = sections(&text);
+    for piece in [
+        "MAX_BYTES: usize = 8 * 1024 * 1024",
+        "SHIFT: usize = (MAX_BYTES>> 1) + 2",
+        "type Failure;",
+        "const REQUIRED: usize;",
+        "const LIMIT: usize = MAX_BYTES;",
+        "const CHOSEN: usize = ...;",
+        "fn send(&mut self, data: &[u8]) -> Result<(), Self::Failure>;",
+        "fn flush(&mut self) -> Result<(), Self::Failure> { ... }",
+        "fn check() { ... }",
+        "fn check();",
+    ] {
+        assert!(api.contains(piece), "{piece}: {api}");
+    }
+    assert!(!api.contains("compute(") && !api.contains("Ok(())"));
+}
+
+#[test]
 fn aliases_export_items_but_do_not_expose_their_whole_module() {
     let text = review(&[
         (

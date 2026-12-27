@@ -50,7 +50,7 @@ The table links to lines in this outline. Access describes the module. Numbers b
 > A trait other crates implement.
 
 ```rust
-19      fn read(&self) -> u32
+19      fn read(&self) -> u32;
 ```
 
 ## Implementation and uses
