@@ -4,7 +4,7 @@
 
 Source root `../../crates/alpha` · directory `crates/alpha`
 
-The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields. · [External references 103–110](#external-references) · [Automated leads 112–165](#automated-leads)
+Caller view: lines 1 to 89. Table links use outline lines. Access describes the module. Rust margins show source lines. Shapes include private fields. · [External references 103–110](#external-references) · [Automated leads 112–165](#automated-leads)
 
 | Module | Access | API | Internal | Evidence |
 | --- | --- | --- | --- | --- |

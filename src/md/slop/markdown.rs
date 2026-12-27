@@ -51,7 +51,6 @@ pub(super) fn render(
     if !matches!(input.target_kind, TargetKind::Lib) {
         out.push_str("Visibility is local to this target. No library exports were computed.\n\n");
     }
-    out.push_str("The table links to lines in this outline. Access describes the module. Numbers beside declarations refer to source lines. Type shapes include private fields.");
     let guide_at = out.len();
     out.push_str("\n\n");
     out.push_str(
@@ -65,6 +64,9 @@ pub(super) fn render(
     let mut body = String::new();
     paths(&mut body, records);
     next += body.lines().count();
+    // The table and any public paths still form a caller view for a target
+    // with no visible declarations. Exclude the blank line after the view.
+    let mut caller_end = next - 2;
     for (section, title) in [
         api_title,
         "Internal declarations",
@@ -112,6 +114,9 @@ pub(super) fn render(
             next += body[start..].lines().count();
             let to = next - 2; // Last nonblank line before the following section.
             ranges[module][section] = Some((from, to));
+            if section == 0 {
+                caller_end = to;
+            }
         }
     }
     for &m in order {
@@ -143,7 +148,9 @@ pub(super) fn render(
     if out.len() > start {
         sections.push(("Automated leads", out[start..].lines().count()));
     }
-    let mut guide = String::new();
+    let mut guide = format!(
+        "Caller view: lines 1 to {caller_end}. Table links use outline lines. Access describes the module. Rust margins show source lines. Shapes include private fields."
+    );
     for (title, lines) in sections {
         let slug = title.to_ascii_lowercase().replace(' ', "-");
         let end = next + lines - 2;

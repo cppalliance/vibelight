@@ -14,8 +14,21 @@ fn check_ranges(text: &str) {
     let lines: Vec<_> = text.lines().collect();
     let guide = lines
         .iter()
-        .find(|line| line.starts_with("The table links"))
+        .find(|line| line.starts_with("Caller view:"))
         .expect("outline table guide");
+    let caller_end: usize = guide
+        .strip_prefix("Caller view: lines 1 to ")
+        .and_then(|s| s.split_once('.'))
+        .expect("caller range starting at the timestamp")
+        .0
+        .parse()
+        .expect("last caller line");
+    assert_ne!(lines[caller_end - 1], "");
+    assert!(caller_end == lines.len() || lines[caller_end].is_empty());
+    assert!(!lines[..caller_end].iter().any(|l| matches!(
+        *l,
+        "## Internal declarations" | "## Implementation and uses" | "## Automated leads"
+    )));
     for section in guide.split(" · ").skip(1) {
         let (caption, anchor) = section
             .strip_prefix('[')
@@ -28,6 +41,7 @@ fn check_ranges(text: &str) {
         let (first, last) = range.split_once('–').expect("inclusive section range");
         let from = first.parse::<usize>().expect("first section line");
         let to = last.parse::<usize>().expect("last section line");
+        assert!(from > caller_end);
         assert_eq!(lines[from - 1], format!("## {title}"));
         assert_eq!(anchor, title.to_ascii_lowercase().replace(' ', "-"));
         assert!(lines[to - 1].starts_with("```"));
@@ -49,6 +63,11 @@ fn check_ranges(text: &str) {
             let (a, b) = range.split_once('–').expect("inclusive range");
             let from: usize = a.parse().expect("first line");
             let to: usize = b.parse().expect("last line");
+            if destination.starts_with("api-") {
+                assert!(to <= caller_end, "{row}");
+            } else {
+                assert!(from > caller_end, "{row}");
+            }
             assert_eq!(
                 lines[from - 1],
                 format!("### {} <a id=\"{destination}\"></a>", cells[0])

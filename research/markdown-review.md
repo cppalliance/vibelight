@@ -60,6 +60,14 @@ On the same [Dispatch](dispatch-review.md) and [Parcel](parcel-review.md) tasks,
 
 We also asked a reader restricted to public declarations which members a sink implementor had to supply and how the byte limit was defined. The original reader could identify private state and wire aliases but could not answer those two questions. A fresh reader distinguished required members from defaults and quoted the formula after the notation change. The [regression cases](../src/md/slop/markdown-tests.rs) cover both questions and a split implementation with private and restricted fields. These are individual trials, not estimates of reliability.
 
+## Follow-up: predict a result before reading the body
+
+The first revision asked for a prediction and tried to minimize new operations. Dispatch scored 4/4, but Parcel fell to 3/4. The proposed fallible helper was private. Display clients could recover from a load failure, while editors still saw a missing translation. We changed the question to ask what each caller can distinguish through the operation it actually uses. A fresh Parcel reader made exact lookup fallible for editors and kept display fallback separate. Both new readings scored 4/4. The final outlines used 2,165 and 1,575 tokens respectively.
+
+In a separate pair of Dispatch readings, we asked which bodies need inspection before changing `batch_label`. With direct callers alone the reader could only suspect `labels`. With function-value evidence the reader identified `label` as a caller and `labels` as a value user, leaving the invocation to source verification. In the full review a reader went further and inferred a callback. The source confirms that inference here, but storing a function pointer would produce the same evidence.
+
+The [Yard trial](architecture-review.md) also exposed a reading-order problem. A reader saw the entire outline while looking for the table. The generator now prints the inclusive end of the caller view. Pass that range to the reviewer before verification. The first reading still shows private fields.
+
 ## A check against real code
 
 A reviewer who saw only the `runvil_keys` outline asked what `KeyStore::remove`
