@@ -1,6 +1,7 @@
-//! Render consecutive declarations from the same source file and owner as
+//! Render declarations from the same source file and owner as
 //! a single Rust excerpt. The left margin refers to source, not report lines.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::markdown::supporting;
@@ -28,16 +29,38 @@ fn source(r: &Node) -> (&str, &str) {
         .expect("catalog location with line number")
 }
 
-pub(super) fn declarations(entries: &[Entry], module: &str, api: bool) -> String {
-    let selected: Vec<_> = entries.iter().filter(|e| e.public == api).collect();
-    let group = |entry| {
-        let entry: &Entry = entry;
+/// Gather split impls at their owner's first occurrence. Free items stay
+/// in their original runs. Never move a method under another file's label.
+fn batches<'a>(entries: &'a [Entry], module: &str, api: bool) -> Vec<Vec<&'a Entry>> {
+    let mut groups: Vec<Vec<&Entry>> = Vec::new();
+    let mut owners = BTreeMap::new();
+    let mut free_file = None;
+    for entry in entries.iter().filter(|e| e.public == api) {
         let r = &entry.records[0];
-        (source(r).0, owner(r, module))
-    };
+        let file = source(r).0;
+        let index = if let Some(path) = owner(r, module) {
+            free_file = None;
+            *owners.entry((file, path)).or_insert(groups.len())
+        } else if free_file == Some(file) {
+            groups.len() - 1
+        } else {
+            free_file = Some(file);
+            groups.len()
+        };
+        if index == groups.len() {
+            groups.push(Vec::new());
+        }
+        groups[index].push(entry);
+    }
+    groups
+}
+
+pub(super) fn declarations(entries: &[Entry], module: &str, api: bool) -> String {
     let mut out = String::new();
-    for batch in selected.chunk_by(|a, b| group(*a) == group(*b)) {
-        let (file, prefix) = group(batch[0]);
+    for batch in batches(entries, module, api) {
+        let first = &batch[0].records[0];
+        let file = source(first).0;
+        let prefix = owner(first, module);
         if let Some(prefix) = prefix {
             let _ = write!(out, "**{}** · ", code(prefix));
         }
@@ -65,12 +88,13 @@ pub(super) fn declarations(entries: &[Entry], module: &str, api: bool) -> String
                 header
             };
             let mut rust = String::new();
-            let line = declaration(&mut rust, entry, api);
+            let quoted = api && !(prefix.is_some() && r.field("k") == Some("fn"));
+            let line = declaration(&mut rust, entry, quoted);
             let doc = entry
                 .records
                 .get(1)
                 .and_then(|d| d.field("text"))
-                .filter(|_| api);
+                .filter(|_| quoted);
             if api
                 && matches!(r.field("k"), Some("field" | "variant"))
                 && line.chars().count() < 200
@@ -129,11 +153,11 @@ fn flush(out: &mut String, snippet: &mut String) {
     }
 }
 
-/// Public docs follow their signature. Private docs stay inside the excerpt.
-fn declaration(out: &mut String, entry: &Entry, api: bool) -> String {
+/// Keep method and private docs with their signatures inside the excerpt.
+fn declaration(out: &mut String, entry: &Entry, quoted: bool) -> String {
     let r = &entry.records[0];
     let kind = r.required("k");
-    if let Some(doc) = entry.records.get(1).filter(|_| !api) {
+    if let Some(doc) = entry.records.get(1).filter(|_| !quoted) {
         comment(
             out,
             if kind == "mod" { "//!" } else { "///" },

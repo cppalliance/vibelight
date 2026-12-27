@@ -132,6 +132,32 @@ pub struct Unreachable;
 }
 
 #[test]
+fn split_impls_share_one_owner_without_losing_fields_or_source_lines() {
+    let text = review(&[(
+        "src/lib.rs",
+        r"pub struct Queue { pending: Vec<u32>, pub(crate) limit: usize }
+impl Queue {
+    /// Count pending entries.
+    pub fn len(&self) -> usize { self.pending.len() }
+}
+pub struct Other;
+impl Queue {
+    /// Take all pending entries.
+    pub fn drain(&mut self) -> Vec<u32> { self.pending.drain(..).collect() }
+}
+fn private() {}",
+    )]);
+    let (api, internal, _) = sections(&text);
+    let (queue, other) = api.split_once("**`Other`**").unwrap();
+    assert_eq!(api.matches("**`Queue`**").count(), 1);
+    assert_eq!(queue.matches("impl Queue").count(), 1);
+    assert!(queue.contains("pending: Vec<u32>, pub(crate) limit: usize"));
+    assert!(queue.contains("/// Count pending entries.\n4      pub fn len"));
+    assert!(queue.contains("/// Take all pending entries.\n9      pub fn drain"));
+    assert!(other.contains("6  pub struct Other") && internal.contains("fn private()"));
+}
+
+#[test]
 fn keep_impl_constraints_tuple_positions_and_non_public_specializations() {
     let text = review(&[(
         "src/lib.rs",

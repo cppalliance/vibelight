@@ -54,6 +54,12 @@ and prompts evolved together. Only the last two rows compare the final prompt
 across formats. A tie on these examples gives us a reason to try the more
 readable format on unfamiliar code. It tells us little about reliability.
 
+## Follow-up: one place to read a type
+
+On the same [Dispatch](dispatch-review.md) and [Parcel](parcel-review.md) tasks, we compared `2289c70` with the trait notation and grouped methods. The prompt stayed fixed. Putting method docs inside the Rust excerpt cut Dispatch from 244 lines to 220 and Parcel from 148 to 138. The whole outlines went from 2,203 to 2,173 and 1,595 to 1,590 tokens respectively with `o200k_base`. Both fresh reviewers still scored 4/4, as did the two baseline readers. This is a modest space saving. The more important change is that a reader can compare neighboring promises and find methods from separated implementations in one place.
+
+We also asked a reader restricted to public declarations which members a sink implementor had to supply and how the byte limit was defined. The original reader could identify private state and wire aliases but could not answer those two questions. A fresh reader distinguished required members from defaults and quoted the formula after the notation change. The [regression cases](../src/md/slop/markdown-tests.rs) cover both questions and a split implementation with private and restricted fields. These are individual trials, not estimates of reliability.
+
 ## A check against real code
 
 A reviewer who saw only the `runvil_keys` outline asked what `KeyStore::remove`
