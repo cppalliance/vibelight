@@ -43,3 +43,4 @@ Use John Ousterhout’s idea of **deep modules** from *A Philosophy of Software 
 - When executing a plan, copy it to `plans/YYYY-MM-DD-short-name.plan.md` using one to three kebab-case words. At completion mark its todos `completed` and add a short Outcome section.
 - Never create a topical branch or a merge commit. Work on the current branch unless directed to an existing one. Integrate by fast-forward only. Stop on divergence unless explicitly authorized to rebase or squash.
 - Push branches only when asked. Leave tagging to the human. Never push a tag, move `nightly`, or create a release that tags a commit. Version tags trigger publication to crates.io.
+- Do not publish a release if `Cargo.lock` contains any yanked crates. Update them first and confirm `cargo package --locked` reports no yanked-crate warnings.
